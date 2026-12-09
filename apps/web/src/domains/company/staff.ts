@@ -258,6 +258,32 @@ export async function getCompanyDetail(actor: Actor, companyId: string): Promise
 }
 
 /**
+ * Just the company's legal name, for pages that show it next to a job
+ * (e.g. the verifier job detail page). Unlike getCompanyDetail it never
+ * builds the full CompanyView, so it never touches company_documents —
+ * a job-post flow on a DB where migration 0057 dropped those tables must
+ * not crash just to render the company name (2026-12-09). Same access
+ * rules as getCompanyDetail (company:read, city scope, VERIFIED/SUSPENDED
+ * for non-managers); only the contact/location/document/verification reads
+ * are gone.
+ */
+export async function getCompanyLegalName(
+  actor: Actor,
+  companyId: string,
+): Promise<{ id: string; legalName: string }> {
+  const canManage = hasPermission(actor, 'company:manage');
+  if (!canManage) assertPermission(actor, 'company:read');
+  const row = await loadCompany(db, companyId);
+  await assertCityAccess(actor, row.branchId, { entityType: 'company', entityId: row.id });
+  // H4, same as getCompanyDetail: a DRAFT company's details are not public
+  // to company:read holders.
+  if (!canManage && !(PUBLIC_COMPANY_STATUSES as readonly string[]).includes(row.status)) {
+    throw new ForbiddenError('This company is not yet verified');
+  }
+  return { id: row.id, legalName: row.legalName };
+}
+
+/**
  * Monthly companies onboarded by the signed-in staff member (field visits),
  * current calendar year, bucketed by the outreach record's createdAt in PKT
  * months — same windowing as countVerificationsDoneByMonth. Feeds the

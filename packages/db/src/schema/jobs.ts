@@ -119,7 +119,10 @@ export const jobLocations = pgTable(
     companyLocationId: uuid('company_location_id'),
     addressLine: text('address_line').notNull(),
     cityCode: text('city_code').notNull(),
-    location: geographyPoint('location').notNull(),
+    // 2026-12-09: the map pin is optional — a job location is an address
+    // + city the verifier/employer typed; the pin is stored only when the
+    // geocoder found one. See migration 0058.
+    location: geographyPoint('location'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

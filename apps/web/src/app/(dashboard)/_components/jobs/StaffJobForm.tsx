@@ -160,28 +160,33 @@ export function StaffJobForm({
       salaryMin: form.salaryMin ? Number(form.salaryMin) : undefined,
       salaryMax: form.salaryMax ? Number(form.salaryMax) : undefined,
     };
+    // 2026-12-09: the pin is optional — the typed address + city is the
+    // location. Geocode only adds the pin when the address is found; when
+    // it is not found (or the geocode call fails) the address still goes
+    // through instead of the location being silently dropped.
     let location:
       | {
           addressLine: string;
           cityCode: string;
-          location: { lat: number; lng: number };
+          location?: { lat: number; lng: number };
         }
       | undefined;
     if (!job && form.locationAddress.trim() && form.locationCity.trim()) {
+      location = {
+        addressLine: form.locationAddress.trim(),
+        cityCode: form.locationCity.trim().toUpperCase(),
+      };
       try {
         const { data } = await apiFetch<{ lat: number; lng: number; cityCode: string | null }[]>(
           `/api/v1/geocode/search?q=${encodeURIComponent(`${form.locationAddress.trim()}, ${form.locationCity.trim()}`)}`,
         );
         const match = data?.[0];
         if (match) {
-          location = {
-            addressLine: form.locationAddress.trim(),
-            cityCode: (match.cityCode ?? form.locationCity.trim()).toUpperCase(),
-            location: { lat: match.lat, lng: match.lng },
-          };
+          location.cityCode = (match.cityCode ?? form.locationCity.trim()).toUpperCase();
+          location.location = { lat: match.lat, lng: match.lng };
         }
       } catch {
-        location = undefined;
+        // Geocode down: keep the typed address + city, without a pin.
       }
     }
 

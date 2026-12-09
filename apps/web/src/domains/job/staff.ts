@@ -418,14 +418,16 @@ export async function staffCreateJob(
 
   // 2026-12-09: a verifier-posted job goes OPEN at creation, bypassing the
   // employer's publish step — so the publish-readiness guards run here
-  // instead (same checks transitionJobStatus enforces on PUBLISH: a saved
+  // instead (same checks transitionJobStatus enforces on PUBLISH: a
   // location and a closing date that is null or still in the future; the
   // active-category check runs in-transaction below). The API accepts
   // location as optional, so without this a direct API call could create
-  // a location-less OPEN job.
+  // a location-less OPEN job. The location is address + city the verifier
+  // typed — the map pin is optional (2026-12-09), so hasLocation does not
+  // require a pin.
   if (isVerifier) {
     const readinessIssues = publishReadinessIssues({
-      hasLocation: Boolean(location?.addressLine && location?.cityCode && location?.location),
+      hasLocation: Boolean(location?.addressLine && location?.cityCode),
       closesAt: input.closesAt ? new Date(input.closesAt) : null,
     });
     if (readinessIssues.length > 0) throw new ValidationError(readinessIssues);
@@ -559,12 +561,19 @@ export async function staffCreateJob(
         otherRequirements: requirements.otherRequirements ?? null,
       });
     }
-    if (location?.addressLine && location.cityCode && location.location) {
+    // 2026-12-09: the pin is optional — an address + city the verifier
+    // typed is a location. The row stores a NULL pin when the geocoder
+    // found no match for the typed address.
+    if (location?.addressLine && location.cityCode) {
       await tx.execute(
         sql`INSERT INTO job_locations (id, job_id, company_location_id, address_line, city_code, location)
             VALUES (gen_random_uuid(), ${row!.id}, NULL,
                     ${location.addressLine}, ${location.cityCode},
-                    ST_SetSRID(ST_MakePoint(${location.location.lng}, ${location.location.lat}), 4326)::geography)`,
+                    ${
+                      location.location
+                        ? sql`ST_SetSRID(ST_MakePoint(${location.location.lng}, ${location.location.lat}), 4326)::geography`
+                        : sql`NULL`
+                    })`,
       );
     }
     // 2026-12-09: a verifier-posted job is OPEN at creation, so matching is

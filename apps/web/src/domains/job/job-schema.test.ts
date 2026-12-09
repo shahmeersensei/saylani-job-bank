@@ -193,12 +193,14 @@ describe('job schemas', () => {
     expect(jobLocationSchema.safeParse({}).success).toBe(false);
   });
 
-  it('location rejects an address without a pin', () => {
+  // 2026-12-09: the map pin is optional — the address text is the
+  // location, so an address + city without a pin is accepted.
+  it('location accepts an address without a pin', () => {
     const result = jobLocationSchema.safeParse({
       addressLine: '123 Main Street',
       cityCode: 'KARACHI',
     });
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it('location accepts a saved company location on its own', () => {

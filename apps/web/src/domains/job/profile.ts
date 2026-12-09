@@ -381,8 +381,10 @@ export async function setJobLocation(
     // for another company's row.
     let addressLine: string;
     let cityCode: string;
-    let lat: number;
-    let lng: number;
+    // 2026-12-09: the pin is optional — a typed address + city is a
+    // location; the row stores a NULL pin when the geocoder found no match.
+    let lat: number | null;
+    let lng: number | null;
     if (input.companyLocationId) {
       const [saved] = await tx
         .select()
@@ -399,18 +401,19 @@ export async function setJobLocation(
       cityCode = saved.cityCode;
       lat = saved.location.lat;
       lng = saved.location.lng;
-    } else if (input.addressLine && input.cityCode && input.location) {
-      // Ad-hoc address: the pin is the one the employer picked (validated
-      // against Pakistan bounds by the schema) — never a default point.
+    } else if (input.addressLine && input.cityCode) {
+      // Ad-hoc address: the pin, when present, is the one the employer
+      // picked (validated against Pakistan bounds by the schema) — never
+      // a default point.
       addressLine = input.addressLine;
       cityCode = input.cityCode;
-      lat = input.location.lat;
-      lng = input.location.lng;
+      lat = input.location?.lat ?? null;
+      lng = input.location?.lng ?? null;
     } else {
       throw new ValidationError([
         {
           path: 'companyLocationId',
-          message: 'Choose a saved company location, or enter an address, city and map pin',
+          message: 'Choose a saved company location, or enter an address and city',
         },
       ]);
     }
@@ -421,7 +424,11 @@ export async function setJobLocation(
       sql`INSERT INTO job_locations (id, job_id, company_location_id, address_line, city_code, location)
           VALUES (gen_random_uuid(), ${jobId}, ${input.companyLocationId ?? null},
                   ${addressLine}, ${cityCode},
-                  ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326))`,
+                  ${
+                    lat !== null && lng !== null
+                      ? sql`ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)`
+                      : sql`NULL`
+                  })`,
     );
     audit({ action: 'job.set_location', entityType: 'job', entityId: jobId });
     return row;

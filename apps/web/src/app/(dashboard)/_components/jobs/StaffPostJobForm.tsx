@@ -18,6 +18,7 @@ import {
   JOB_POSTING_SHIFT_TYPES,
   JOB_TYPES,
   JOB_TYPE_LABELS,
+  jobLocationSchema,
   jobRequirementsSchema,
   MEDICAL_COVERAGE_SCOPES,
   MEDICAL_COVERAGE_SCOPE_LABELS,
@@ -92,11 +93,15 @@ const BONUS_FREQUENCY_OPTIONS = BONUS_FREQUENCIES.map((v) => ({
 
 /**
  * The exact schema POST /api/v1/jobs enforces: createJobSchema plus the
- * verifier-only companyId and nested requirements (audit 2026-11-11, H-07).
+ * verifier-only companyId, nested requirements and the location (audit
+ * 2026-11-11, H-07). The location must be in this schema — zod strips
+ * unknown keys, so without it the form's POST silently dropped the
+ * location and every verifier post failed the publish-readiness check.
  */
 const staffCreateJobSchema = createJobSchema.extend({
   companyId: z.uuid(),
   requirements: jobRequirementsSchema.optional(),
+  location: jobLocationSchema.optional(),
 });
 
 export function StaffPostJobForm({
@@ -183,27 +188,27 @@ export function StaffPostJobForm({
           requestErrorFocus();
           return;
         }
-        let location:
-          | {
-              addressLine: string;
-              cityCode: string;
-              location: { lat: number; lng: number };
-            }
-          | undefined;
-        if (locationAddress.trim() && locationCity.trim()) {
-          const { data } = await apiFetch<
-            { lat: number; lng: number; cityCode: string | null; addressLine: string }[]
-          >(
-            `/api/v1/geocode/search?q=${encodeURIComponent(`${locationAddress.trim()}, ${locationCity.trim()}`)}`,
-          );
-          const match = data?.[0];
-          if (match) {
-            location = {
-              addressLine: locationAddress.trim(),
-              cityCode: (match.cityCode ?? locationCity.trim()).toUpperCase(),
-              location: { lat: match.lat, lng: match.lng },
-            };
-          }
+        // 2026-12-09: the pin is optional — the typed address + city is
+        // the location. Geocode only adds the pin when the address is
+        // found; when it is not found the address still goes through
+        // instead of the location being silently dropped.
+        const location: {
+          addressLine: string;
+          cityCode: string;
+          location?: { lat: number; lng: number };
+        } = {
+          addressLine: locationAddress.trim(),
+          cityCode: locationCity.trim().toUpperCase(),
+        };
+        const { data } = await apiFetch<
+          { lat: number; lng: number; cityCode: string | null; addressLine: string }[]
+        >(
+          `/api/v1/geocode/search?q=${encodeURIComponent(`${locationAddress.trim()}, ${locationCity.trim()}`)}`,
+        );
+        const match = data?.[0];
+        if (match) {
+          location.cityCode = (match.cityCode ?? locationCity.trim()).toUpperCase();
+          location.location = { lat: match.lat, lng: match.lng };
         }
         const body = {
           companyId,
