@@ -12,7 +12,7 @@ import {
   type ShiftType,
 } from '@jobbank/shared';
 import { useRouter } from 'next/navigation';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Input, Select, Textarea } from '@/components/atoms';
 import { FormField, toast } from '@/components/molecules';
 import type { JobView } from '@/domains/job';
@@ -110,6 +110,25 @@ export function StaffJobForm({
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 2026-12-10: canonical city codes from master data — the city is
+  // picked from this select, never typed freehand (typing "Rahim Yar
+  // Khan" used to save RAHIM YAR KHAN instead of the seeded
+  // RAHIM_YAR_KHAN, and the job vanished from the exact city filter).
+  // Not fetched while editing: the edit path never submits a location,
+  // so the options would be dead data.
+  const [cities, setCities] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    if (job) return;
+    let cancelled = false;
+    apiFetch<{ code: string; label: string }[]>('/api/v1/master-data?type=CITY')
+      .then((res) => {
+        if (!cancelled) setCities(res.data.map((c) => ({ value: c.code, label: c.label })));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [job]);
 
   const categoryOptions = categories.map((item) => ({
     value: item.code,
@@ -141,6 +160,12 @@ export function StaffJobForm({
     value: item.id,
     label: item.name,
   }));
+  // A job saved before the city select (or with a code the seed no
+  // longer lists) keeps its stored code visible while editing.
+  const cityOptions =
+    form.locationCity && !cities.some((c) => c.value === form.locationCity)
+      ? [{ value: form.locationCity, label: form.locationCity }, ...cities]
+      : cities;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,6 +189,8 @@ export function StaffJobForm({
     // location. Geocode only adds the pin when the address is found; when
     // it is not found (or the geocode call fails) the address still goes
     // through instead of the location being silently dropped.
+    // 2026-12-10: form.locationCity is the canonical code from the city
+    // select (the geocode query uses the city label instead).
     let location:
       | {
           addressLine: string;
@@ -172,17 +199,19 @@ export function StaffJobForm({
         }
       | undefined;
     if (!job && form.locationAddress.trim() && form.locationCity.trim()) {
+      const cityLabel =
+        cities.find((c) => c.value === form.locationCity)?.label ?? form.locationCity;
       location = {
         addressLine: form.locationAddress.trim(),
-        cityCode: form.locationCity.trim().toUpperCase(),
+        cityCode: form.locationCity,
       };
       try {
         const { data } = await apiFetch<{ lat: number; lng: number; cityCode: string | null }[]>(
-          `/api/v1/geocode/search?q=${encodeURIComponent(`${form.locationAddress.trim()}, ${form.locationCity.trim()}`)}`,
+          `/api/v1/geocode/search?q=${encodeURIComponent(`${form.locationAddress.trim()}, ${cityLabel}`)}`,
         );
         const match = data?.[0];
         if (match) {
-          location.cityCode = (match.cityCode ?? form.locationCity.trim()).toUpperCase();
+          location.cityCode = match.cityCode ?? form.locationCity;
           location.location = { lat: match.lat, lng: match.lng };
         }
       } catch {
@@ -322,12 +351,13 @@ export function StaffJobForm({
           />
         </FormField>
         <FormField label="City" required>
-          <Input
+          <Select
             value={form.locationCity}
             onChange={(event) =>
               setForm((current) => ({ ...current, locationCity: event.target.value }))
             }
-            placeholder="Karachi"
+            options={cityOptions}
+            placeholder={cities.length ? 'Choose the city' : 'Loading cities…'}
           />
         </FormField>
         {form.shift === 'ROTATING' && (

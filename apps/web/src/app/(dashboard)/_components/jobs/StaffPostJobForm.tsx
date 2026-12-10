@@ -123,6 +123,11 @@ export function StaffPostJobForm({
   const [description, setDescription] = useState('');
   const [locationAddress, setLocationAddress] = useState('');
   const [locationCity, setLocationCity] = useState('');
+  // 2026-12-10: canonical city codes from master data — the city is
+  // picked from this select, never typed freehand (typing "Rahim Yar
+  // Khan" used to save RAHIM YAR KHAN instead of the seeded
+  // RAHIM_YAR_KHAN, and the job vanished from the exact city filter).
+  const [cities, setCities] = useState<{ value: string; label: string }[]>([]);
   const [jobType, setJobType] = useState('FULL_TIME');
   // All shift types are selectable (reverted 2026-12-01 after QA). V-9:
   // new postings no longer silently default to Rotating — Day is the
@@ -171,6 +176,11 @@ export function StaffPostJobForm({
         if (!cancelled) setDesignations(res.data.map((d) => ({ value: d.code, label: d.label })));
       })
       .catch(() => {});
+    apiFetch<{ code: string; label: string }[]>('/api/v1/master-data?type=CITY')
+      .then((res) => {
+        if (!cancelled) setCities(res.data.map((c) => ({ value: c.code, label: c.label })));
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -192,23 +202,34 @@ export function StaffPostJobForm({
         // the location. Geocode only adds the pin when the address is
         // found; when it is not found the address still goes through
         // instead of the location being silently dropped.
+        // 2026-12-10: locationCity is the canonical code from the city
+        // select (the geocode query uses the city label instead).
+        const cityLabel = cities.find((c) => c.value === locationCity)?.label ?? locationCity;
         const location: {
           addressLine: string;
           cityCode: string;
           location?: { lat: number; lng: number };
         } = {
           addressLine: locationAddress.trim(),
-          cityCode: locationCity.trim().toUpperCase(),
+          cityCode: locationCity,
         };
-        const { data } = await apiFetch<
-          { lat: number; lng: number; cityCode: string | null; addressLine: string }[]
-        >(
-          `/api/v1/geocode/search?q=${encodeURIComponent(`${locationAddress.trim()}, ${locationCity.trim()}`)}`,
-        );
-        const match = data?.[0];
-        if (match) {
-          location.cityCode = (match.cityCode ?? locationCity.trim()).toUpperCase();
-          location.location = { lat: match.lat, lng: match.lng };
+        try {
+          const { data } = await apiFetch<
+            { lat: number; lng: number; cityCode: string | null; addressLine: string }[]
+          >(
+            `/api/v1/geocode/search?q=${encodeURIComponent(`${locationAddress.trim()}, ${cityLabel}`)}`,
+          );
+          const match = data?.[0];
+          if (match) {
+            // match.cityCode is canonical (master data) when present;
+            // otherwise keep the selected canonical code.
+            location.cityCode = match.cityCode ?? locationCity;
+            location.location = { lat: match.lat, lng: match.lng };
+          }
+        } catch {
+          // Geocode down (429/500, or an address over the endpoint's
+          // 200-char query limit): keep the typed address + canonical
+          // city, without a pin.
         }
         const body = {
           companyId,
@@ -401,10 +422,11 @@ export function StaffPostJobForm({
               id={fieldControlId('location.cityCode')}
               error={errors['location.cityCode']}
             >
-              <Input
+              <Select
                 value={locationCity}
                 onChange={(e) => setLocationCity(e.target.value)}
-                placeholder="e.g. Karachi"
+                placeholder={cities.length ? 'Choose the city' : 'Loading cities…'}
+                options={cities}
               />
             </FormField>
             {shift === 'ROTATING' && (
