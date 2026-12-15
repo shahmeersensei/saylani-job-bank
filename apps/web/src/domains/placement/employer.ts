@@ -3,7 +3,7 @@
 
 import { schema } from '@jobbank/db';
 import { ROLE_LABELS, ROLES, type PaginationMeta, type Role } from '@jobbank/shared';
-import { and, asc, count, desc, eq, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { runCommand } from '@/domains/shared/audit';
 import { paginationMeta } from '@/domains/shared/pagination';
@@ -131,6 +131,64 @@ export const refuseJobOfferSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 export type RefuseJobOfferInput = z.infer<typeof refuseJobOfferSchema>;
+
+/** One referred candidate as the employer lists them (name included). */
+export interface EmployerReferralView extends ApplicationView {
+  applicantName: string;
+}
+
+/**
+ * Statuses from which the employer may still record a decision. Mirrors
+ * DECIDABLE_STATES in ./machine — the machine enforces it again under the
+ * row lock; this list only drives the early, friendly refusal and the UI.
+ */
+export const EMPLOYER_DECIDABLE_STATUSES: ApplicationStatus[] = [
+  'FORWARDED',
+  'EMPLOYER_INTERVIEW_SCHEDULED',
+  'EMPLOYER_INTERVIEW_POSTPONED',
+  'EMPLOYER_INTERVIEW_CANCELLED',
+  'ON_HOLD',
+];
+
+export const EMPLOYER_DECISIONS = ['HOLD', 'ACCEPT', 'REJECT'] as const;
+export type EmployerDecisionInput = (typeof EMPLOYER_DECISIONS)[number];
+
+/**
+ * Employer decision on a referred candidate. REJECT needs a reason the
+ * applicant can be told (≥5 chars, same evidence rule as interview
+ * failure feedback); HOLD/ACCEPT notes are optional context.
+ */
+export const employerDecisionSchema = z
+  .object({
+    decision: z.enum(EMPLOYER_DECISIONS),
+    note: z.string().trim().max(500).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.decision === 'REJECT' && (v.note?.trim().length ?? 0) < 5) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['note'],
+        message: 'Give a reason when not selecting a candidate (at least 5 characters)',
+      });
+    }
+  });
+export type EmployerDecisionCommand = z.infer<typeof employerDecisionSchema>;
+
+/** Pure decision → machine event / stored value mapping, unit-tested. */
+export function employerDecisionTransition(decision: EmployerDecisionInput): {
+  event: 'EMPLOYER_DECIDE_HOLD' | 'EMPLOYER_DECIDE_ACCEPT' | 'EMPLOYER_DECIDE_REJECT';
+  stored: 'HOLD' | 'ACCEPTED' | 'REJECTED';
+  status: ApplicationStatus;
+} {
+  switch (decision) {
+    case 'HOLD':
+      return { event: 'EMPLOYER_DECIDE_HOLD', stored: 'HOLD', status: 'ON_HOLD' };
+    case 'ACCEPT':
+      return { event: 'EMPLOYER_DECIDE_ACCEPT', stored: 'ACCEPTED', status: 'OFFER_EXTENDED' };
+    case 'REJECT':
+      return { event: 'EMPLOYER_DECIDE_REJECT', stored: 'REJECTED', status: 'EMPLOYER_REJECTED' };
+  }
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -369,16 +427,38 @@ export function assertEmployerCanView(status: ApplicationStatus, applicationId: 
     throw new NotFoundError('Application', applicationId);
 }
 
+/** Attach applicant names to referral rows (one batched lookup). */
+async function withApplicantNames(
+  rows: (typeof ap.$inferSelect)[],
+): Promise<EmployerReferralView[]> {
+  if (rows.length === 0) return [];
+  const applicants = await db
+    .select({ id: schema.applicants.id, fullName: schema.applicants.fullName })
+    .from(schema.applicants)
+    .where(
+      inArray(
+        schema.applicants.id,
+        rows.map((r) => r.applicantId),
+      ),
+    );
+  const byId = new Map(applicants.map((a) => [a.id, a.fullName]));
+  const views = await Promise.all(rows.map(buildView));
+  return views.map((view) => ({
+    ...view,
+    applicantName: byId.get(view.applicantId) ?? 'Candidate',
+  }));
+}
+
 /** Employer: list all referred candidates for their company's jobs. */
-export async function listReferrals(actor: Actor): Promise<ApplicationView[]>;
+export async function listReferrals(actor: Actor): Promise<EmployerReferralView[]>;
 export async function listReferrals(
   actor: Actor,
   query: PlacementListQuery,
-): Promise<{ items: ApplicationView[]; pagination: PaginationMeta }>;
+): Promise<{ items: EmployerReferralView[]; pagination: PaginationMeta }>;
 export async function listReferrals(
   actor: Actor,
   query?: PlacementListQuery,
-): Promise<ApplicationView[] | { items: ApplicationView[]; pagination: PaginationMeta }> {
+): Promise<EmployerReferralView[] | { items: EmployerReferralView[]; pagination: PaginationMeta }> {
   assertPermission(actor, 'decision:employer');
   if (!actor.companyId) return query ? { items: [], pagination: paginationMeta(query, 0) } : [];
 
@@ -401,11 +481,37 @@ export async function listReferrals(
   const [totalRow] = query
     ? await db.select({ total: count() }).from(ap).where(where)
     : [{ total: 0 }];
-  const base = db.select().from(ap).where(where);
+  const base = db.select().from(ap).where(where).orderBy(desc(ap.updatedAt));
   const rows = query ? await base.limit(query.limit).offset(query.offset) : await base;
-  const items = await Promise.all(rows.map(buildView));
+  const items = await withApplicantNames(rows);
   if (!query) return items;
   return { items, pagination: paginationMeta(query, totalRow?.total ?? 0) };
+}
+
+/**
+ * Employer: referred candidates for ONE of their company's jobs — the
+ * list the employer job page renders. This is applications staff
+ * forwarded (FORWARDED onward), NOT job→applicant shares.
+ */
+export async function listReferralsForJob(
+  actor: Actor,
+  jobId: string,
+): Promise<EmployerReferralView[]> {
+  assertPermission(actor, 'decision:employer');
+  if (!actor.companyId) return [];
+  const [jobRow] = await db
+    .select({ companyId: schema.jobs.companyId })
+    .from(schema.jobs)
+    .where(eq(schema.jobs.id, jobId))
+    .limit(1);
+  if (!jobRow || jobRow.companyId !== actor.companyId) throw new NotFoundError('Job', jobId);
+
+  const rows = await db
+    .select()
+    .from(ap)
+    .where(and(eq(ap.jobId, jobId), or(...EMPLOYER_VISIBLE_STATUSES.map((s) => eq(ap.status, s)))))
+    .orderBy(desc(ap.updatedAt));
+  return withApplicantNames(rows);
 }
 
 /** Employer: get full application + applicant summary for one referred candidate. */
@@ -483,14 +589,17 @@ const EMPLOYER_INTERVIEW_STATES: ApplicationStatus[] = [
   'EMPLOYER_INTERVIEW_CANCELLED',
 ];
 
-async function assertOwnCompanyVerified(companyId: string): Promise<void> {
+async function assertOwnCompanyVerified(
+  companyId: string,
+  action = 'schedule interviews',
+): Promise<void> {
   const [companyRow] = await db
     .select({ status: schema.companies.status })
     .from(schema.companies)
     .where(eq(schema.companies.id, companyId))
     .limit(1);
   if (companyRow?.status !== 'VERIFIED')
-    throw new ForbiddenError('Only verified companies can schedule interviews');
+    throw new ForbiddenError(`Only verified companies can ${action}`);
 }
 
 async function notifyApplicantOfEmployerInterview(
@@ -648,6 +757,155 @@ export async function updateEmployerInterviewStatus(
         ? 'POSTPONED'
         : 'CANCELLED';
   void notifyApplicantOfEmployerInterview(row.applicantId, view, kind).catch(() => null);
+  return view;
+}
+
+/**
+ * Employer: record a decision on a candidate staff referred to them —
+ * HOLD (ON_HOLD), ACCEPT (extend offer → OFFER_EXTENDED; the applicant's
+ * acceptance then hires via acceptJobOffer), or REJECT (EMPLOYER_REJECTED,
+ * reason required). This is the missing half of the referral workflow:
+ * the machine events existed, but no command ever fired them outside the
+ * match-review sync, so a direct-referred candidate could not be hired.
+ *
+ * Vacancy rule: an offer may only be extended while a vacancy is free,
+ * counting offers already extended for the job, so the employer cannot
+ * promise more places than exist. The vacancy itself fills when the
+ * applicant accepts (acceptJobOffer), matching the placement offer flow;
+ * the match-review path reserves up front instead (syncMatchHire).
+ */
+export async function decideReferredCandidate(
+  ctx: SignedIn,
+  applicationId: string,
+  input: EmployerDecisionCommand,
+): Promise<ApplicationView> {
+  assertPermission(ctx.actor, 'decision:employer');
+  const row = await assertEmployerOwnsApplication(ctx.actor, applicationId);
+  assertEmployerCanView(row.status, applicationId);
+  if (!EMPLOYER_DECIDABLE_STATUSES.includes(row.status))
+    throw new ConflictError('This candidate can no longer be decided on');
+  assertJobLive(await loadJob(db, row.jobId), 'decide on this candidate');
+  await assertOwnCompanyVerified(row.companyId, 'decide on candidates');
+
+  const { event, stored } = employerDecisionTransition(input.decision);
+  const note = input.note?.trim() ? input.note.trim() : null;
+
+  const view = await runCommand(ctx, async ({ tx, audit }) => {
+    const job = await loadJobForUpdate(tx, row.jobId);
+    assertJobLive(job, 'decide on this candidate');
+    const [lockedCompany] = await tx
+      .select({ status: schema.companies.status })
+      .from(schema.companies)
+      .where(eq(schema.companies.id, row.companyId))
+      .for('update');
+    if (lockedCompany?.status !== 'VERIFIED')
+      throw new ForbiddenError('Only verified companies can decide on candidates');
+
+    if (input.decision === 'ACCEPT') {
+      assertVacancyAvailable(job);
+      const [pending] = await tx
+        .select({ total: count() })
+        .from(ap)
+        .where(
+          and(eq(ap.jobId, row.jobId), eq(ap.status, 'OFFER_EXTENDED'), ne(ap.id, applicationId)),
+        );
+      if (job.vacanciesFilled + (pending?.total ?? 0) >= job.vacancies)
+        throw new ConflictError('All vacancies already have offers extended', {
+          reason: 'NO_VACANCY',
+        });
+    }
+
+    const { to } = await lockAndTransitionApplication(tx, applicationId, event);
+    const [updated] = await tx
+      .update(ap)
+      .set({
+        status: to,
+        employerDecision: stored,
+        employerDecisionAt: new Date(),
+        employerDecisionBy: ctx.actor.userId,
+        employerDecisionNote: note,
+        updatedAt: new Date(),
+      })
+      .where(eq(ap.id, applicationId))
+      .returning();
+    audit({
+      action: 'application.employer_decision',
+      entityType: 'application',
+      entityId: applicationId,
+      branchId: row.branchId,
+      before: { status: row.status },
+      after: { status: to },
+      metadata: { jobId: row.jobId, decision: stored },
+    });
+    return updated!;
+  }).then(buildView);
+
+  // Notify the applicant (best-effort, post-commit, like referral).
+  void (async () => {
+    const [applicantRow] = await db
+      .select({ userId: schema.applicants.userId })
+      .from(schema.applicants)
+      .where(eq(schema.applicants.id, row.applicantId))
+      .limit(1);
+    if (!applicantRow) return;
+    const type =
+      input.decision === 'ACCEPT'
+        ? ('OFFER_EXTENDED' as const)
+        : input.decision === 'HOLD'
+          ? ('APPLICATION_ON_HOLD' as const)
+          : ('MATCH_REJECTED' as const);
+    const title =
+      input.decision === 'ACCEPT'
+        ? `Job offer — ${view.jobTitle}`
+        : input.decision === 'HOLD'
+          ? `Application on hold — ${view.jobTitle}`
+          : `Not selected — ${view.jobTitle}`;
+    const body =
+      input.decision === 'ACCEPT'
+        ? `${view.companyName} has extended you an offer for ${view.jobTitle}. Open My Progress to accept or refuse it.`
+        : input.decision === 'HOLD'
+          ? `${view.companyName} has put your application for ${view.jobTitle} on hold.${note ? ` ${note}` : ''}`
+          : `${view.companyName} has not selected you for ${view.jobTitle}.${note ? ` Reason: ${note}` : ''}`;
+    await createNotification(db, {
+      userId: applicantRow.userId,
+      type,
+      title,
+      body,
+      data: { applicationId: view.id, jobId: view.jobId, jobTitle: view.jobTitle },
+    });
+
+    // Tell the staff member who referred this candidate how it landed
+    // (REFERRAL_DECISION existed with no producer — staff were never
+    // told the employer's hold/offer/reject outcome).
+    const [referral] = await db
+      .select({ actorUserId: schema.auditLogs.actorUserId })
+      .from(schema.auditLogs)
+      .where(
+        and(
+          eq(schema.auditLogs.action, 'application.referred'),
+          eq(schema.auditLogs.entityType, 'application'),
+          eq(schema.auditLogs.entityId, applicationId),
+        ),
+      )
+      .orderBy(desc(schema.auditLogs.occurredAt), desc(schema.auditLogs.id))
+      .limit(1);
+    if (referral?.actorUserId && referral.actorUserId !== ctx.actor.userId) {
+      const outcome =
+        input.decision === 'ACCEPT'
+          ? 'extended an offer to'
+          : input.decision === 'HOLD'
+            ? 'put on hold'
+            : 'not selected';
+      await createNotification(db, {
+        userId: referral.actorUserId,
+        type: 'REFERRAL_DECISION',
+        title: `Referral update — ${view.jobTitle}`,
+        body: `${view.companyName} has ${outcome} the candidate you referred for ${view.jobTitle}.`,
+        data: { applicationId: view.id, jobId: view.jobId, jobTitle: view.jobTitle },
+      });
+    }
+  })().catch(() => null);
+
   return view;
 }
 

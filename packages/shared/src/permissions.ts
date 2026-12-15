@@ -138,19 +138,18 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
         scope — but they can NO LONGER post jobs (2026-12-09):
         staffCreateJob rejects STAFF and the post-job UI is verifier-only. */
     'job:manage',
-    /** 2026-12-03: scheduling Job Bank interviews and referring candidates
-        to employers are the interviewer's job (Option B, 0052) — staff
-        shortlists and hands over. Staff lose 'match_case:refer' (candidate
-        → employer) and 'interview:schedule_jobbank', so the Schedule /
-        Refer-to-employer buttons disappear for staff (driven by `can` in
-        applicant/staff.ts) and the API refuses them too. Staff KEEP
-        'job:refer' (job → applicant): the "Matched jobs — refer by AI
-        ranking" section and the "Referred jobs" list stay for staff, and
-        the job page keeps its refer-a-job panel. Branch Admin and
-        Interviewer Scheduler keep all three. */
+    /** 2026-12-03: scheduling Job Bank interviews is the interviewer's job
+        (Option B, 0052), so staff hold no 'interview:schedule_jobbank'.
+        2026-12-15: staff refer candidates to employers again
+        ('match_case:refer', reversing the 2026-12-03 removal) — the
+        complete referral workflow is staff refer → employer sees the
+        candidate → interview / hold / offer / reject. Staff also keep
+        'job:refer' (job → applicant). The interviewer-only referral
+        stays pass-only, enforced in referApplicantToEmployer. */
     'job:refer',
     'match_case:read',
     'match_case:manage',
+    'match_case:refer',
     'interview:record_outcome',
     'placement:manage',
     'blacklist:request',

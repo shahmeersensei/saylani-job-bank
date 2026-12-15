@@ -33,8 +33,8 @@ const STATUS_LABELS: Record<string, string> = {
 /**
  * Staff refers an applicant to the employer for this job, straight from
  * the job detail page — no detour through the applicant detail page, no
- * separate shortlist step first. The employer sees the candidate on their
- * Referrals page from the moment the referral is made.
+ * separate shortlist step first. The employer sees the candidate under
+ * Referred candidates on their job page from the moment the referral is made.
  */
 export function ReferApplicantToEmployerPanel({
   jobId,
@@ -103,8 +103,8 @@ export function ReferApplicantToEmployerPanel({
         Refer to employer
       </h2>
       <p className="text-fg-muted mb-4 text-sm">
-        Send a candidate to the employer for {jobTitle}. They will see the candidate on their
-        Referrals page and get a notification; the applicant is notified too.
+        Send a candidate to the employer for {jobTitle}. They will see the candidate under Referred
+        candidates on their job page and get a notification; the applicant is notified too.
       </p>
 
       {targets.length === 0 ? (

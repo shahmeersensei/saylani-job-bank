@@ -79,13 +79,13 @@ describe('permission matrix encodes the PRD rules', () => {
   });
 
   it('Branch admins and interview schedulers run Job Bank interviews; staff only record outcomes', () => {
-    // 2026-12-03: staff no longer schedule interviews or refer candidates —
-    // both are the interviewer's job (Option B, 0052). Staff shortlist and
-    // hand over; they keep 'interview:record_outcome' for interviews the
-    // interviewer scheduled. 0052 — Option B: the interviewer also refers,
-    // but only candidates he passed (enforced in referApplicantToEmployer,
-    // not by this list alone).
-    expect(holders('match_case:refer')).toEqual(['BRANCH_ADMIN', 'INTERVIEWER_SCHEDULER']);
+    // 2026-12-03: staff no longer schedule interviews — that is the
+    // interviewer's job (Option B, 0052); staff keep
+    // 'interview:record_outcome'. 2026-12-15: staff refer candidates to
+    // employers again (complete referral workflow). The interviewer also
+    // refers, but only candidates he passed (enforced in
+    // referApplicantToEmployer, not by this list alone).
+    expect(holders('match_case:refer')).toEqual(['BRANCH_ADMIN', 'INTERVIEWER_SCHEDULER', 'STAFF']);
     expect(holders('interview:schedule_jobbank')).toEqual([
       'BRANCH_ADMIN',
       'INTERVIEWER_SCHEDULER',
@@ -131,10 +131,9 @@ describe('permission matrix encodes the PRD rules', () => {
   it('combines permissions across roles and picks the most senior home page', () => {
     expect(permissionsFor(['BRANCH_ADMIN', 'STAFF']).has('company:verify')).toBe(true);
     expect(permissionsFor(['VERIFIER', 'BRANCH_ADMIN']).has('match_case:refer')).toBe(true);
-    // 2026-12-03: staff alone hold no schedule/candidate-refer
-    // permissions — but they KEEP 'job:refer' (refer a job to an
-    // applicant), so the "Matched jobs" section stays for staff.
-    expect(permissionsFor(['STAFF']).has('match_case:refer')).toBe(false);
+    // Staff refer candidates to employers (2026-12-15) and jobs to
+    // applicants, but still do not schedule Job Bank interviews.
+    expect(permissionsFor(['STAFF']).has('match_case:refer')).toBe(true);
     expect(permissionsFor(['STAFF']).has('interview:schedule_jobbank')).toBe(false);
     expect(permissionsFor(['STAFF']).has('job:refer')).toBe(true);
     expect(homePathFor(['STAFF', 'BRANCH_ADMIN'])).toBe('/branch-admin');

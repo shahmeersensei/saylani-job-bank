@@ -1,5 +1,6 @@
 import { requireRole } from '@/domains/auth';
-import { getEmployerJob, listJobApplicantReferrals } from '@/domains/job';
+import { getEmployerJob } from '@/domains/job';
+import { listReferralsForJob } from '@/domains/placement';
 import { masterDataLabels } from '@/domains/settings';
 import { NotFoundError } from '@/domains/shared/errors';
 import { notFound } from 'next/navigation';
@@ -19,7 +20,7 @@ export default async function EmployerJobDetailPage({
     const [job, labels, referrals] = await Promise.all([
       getEmployerJob(actor, id),
       masterDataLabels(['JOB_CATEGORY', 'DESIGNATION', 'CITY']),
-      listJobApplicantReferrals(actor, id),
+      listReferralsForJob(actor, id),
     ]);
     return (
       <JobDetailPanel

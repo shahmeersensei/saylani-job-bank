@@ -10,7 +10,14 @@ import {
   scheduleInterviewSchema,
   updateInterviewStatusSchema,
 } from './index';
-import { EMPLOYER_VISIBLE_STATUSES, assertEmployerCanView, refuseJobOfferSchema } from './employer';
+import {
+  EMPLOYER_DECIDABLE_STATUSES,
+  EMPLOYER_VISIBLE_STATUSES,
+  assertEmployerCanView,
+  employerDecisionSchema,
+  employerDecisionTransition,
+  refuseJobOfferSchema,
+} from './employer';
 
 // H11 — interviews must be in the future (5-minute grace for clock skew).
 // Pure schema/helper checks; no DB needed.
@@ -218,11 +225,8 @@ describe('0052 pass-only referral guard (pure helpers)', () => {
   });
 
   it('branch admins keep their existing referable range, plus PASSED', () => {
-    // 2026-12-03: staff lost 'match_case:refer' (referring is the
-    // interviewer's job), so the helper's staff range below is unreachable
-    // in production — the permission gate in referApplicantToEmployer
-    // throws first. The helper itself is permission-agnostic, so its
-    // output for a staff actor is unchanged.
+    // 2026-12-15: staff hold 'match_case:refer' again, so this range is
+    // the live staff referral range (shortlisted / interviewed / passed).
     expect(isInterviewerOnlyReferrer(staff)).toBe(false);
     expect(isInterviewerOnlyReferrer(branchAdmin)).toBe(false);
     expect(referableStatusesFor(staff)).toEqual([
@@ -246,5 +250,65 @@ describe('0052 outcome states stay invisible to employers until referral', () =>
     expect(EMPLOYER_VISIBLE_STATUSES).not.toContain('INTERVIEW_FAILED');
     expect(() => assertEmployerCanView('INTERVIEW_PASSED', 'app-1')).toThrow(NotFoundError);
     expect(() => assertEmployerCanView('INTERVIEW_FAILED', 'app-1')).toThrow(NotFoundError);
+  });
+});
+
+// 2026-12-15 — complete referral workflow: employer decision on a
+// referred candidate (hold / extend offer / not selected).
+describe('employer decision on referred candidate', () => {
+  const transition = (from: string, event: string) =>
+    applicationMachine.transition(from as never, event as never, {}, [] as never);
+
+  it('maps each decision to its machine event, stored value and status', () => {
+    expect(employerDecisionTransition('HOLD')).toEqual({
+      event: 'EMPLOYER_DECIDE_HOLD',
+      stored: 'HOLD',
+      status: 'ON_HOLD',
+    });
+    expect(employerDecisionTransition('ACCEPT')).toEqual({
+      event: 'EMPLOYER_DECIDE_ACCEPT',
+      stored: 'ACCEPTED',
+      status: 'OFFER_EXTENDED',
+    });
+    expect(employerDecisionTransition('REJECT')).toEqual({
+      event: 'EMPLOYER_DECIDE_REJECT',
+      stored: 'REJECTED',
+      status: 'EMPLOYER_REJECTED',
+    });
+  });
+
+  it('every decidable status can be held, offered, or rejected in the machine', () => {
+    for (const status of EMPLOYER_DECIDABLE_STATUSES) {
+      expect(transition(status, 'EMPLOYER_DECIDE_HOLD')).toBe('ON_HOLD');
+      expect(transition(status, 'EMPLOYER_DECIDE_ACCEPT')).toBe('OFFER_EXTENDED');
+      expect(transition(status, 'EMPLOYER_DECIDE_REJECT')).toBe('EMPLOYER_REJECTED');
+    }
+  });
+
+  it('decided and pre-referral states cannot be decided again', () => {
+    for (const status of ['SHORTLISTED', 'OFFER_EXTENDED', 'HIRED', 'EMPLOYER_REJECTED']) {
+      expect(EMPLOYER_DECIDABLE_STATUSES).not.toContain(status);
+      expect(() => transition(status, 'EMPLOYER_DECIDE_ACCEPT')).toThrow(InvalidTransitionError);
+    }
+  });
+
+  it('an extended offer is accepted into HIRED or refused, nothing else', () => {
+    expect(transition('OFFER_EXTENDED', 'APPLICANT_ACCEPT')).toBe('HIRED');
+    expect(transition('OFFER_EXTENDED', 'APPLICANT_REFUSE')).toBe('APPLICANT_REFUSED');
+    expect(() => transition('FORWARDED', 'APPLICANT_ACCEPT')).toThrow(InvalidTransitionError);
+  });
+
+  it('rejecting needs a reason of at least 5 characters; hold/accept notes are optional', () => {
+    expect(employerDecisionSchema.safeParse({ decision: 'REJECT' }).success).toBe(false);
+    expect(employerDecisionSchema.safeParse({ decision: 'REJECT', note: 'no' }).success).toBe(
+      false,
+    );
+    expect(
+      employerDecisionSchema.safeParse({ decision: 'REJECT', note: 'Needs more experience' })
+        .success,
+    ).toBe(true);
+    expect(employerDecisionSchema.safeParse({ decision: 'HOLD' }).success).toBe(true);
+    expect(employerDecisionSchema.safeParse({ decision: 'ACCEPT' }).success).toBe(true);
+    expect(employerDecisionSchema.safeParse({ decision: 'MAYBE' }).success).toBe(false);
   });
 });

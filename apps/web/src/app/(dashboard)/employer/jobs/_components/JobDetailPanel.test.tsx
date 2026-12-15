@@ -72,13 +72,31 @@ describe('Employer JobDetailPanel', () => {
         referrals={[
           {
             id: '00000000-0000-4000-8000-000000000020',
-            jobId: job.id,
-            jobTitle: job.title,
             applicantId: '00000000-0000-4000-8000-000000000021',
             applicantName: 'Fatima Noor',
-            note: null,
-            referredByName: 'Staff',
-            referredAt: '2026-11-30T12:00:00.000Z',
+            jobId: job.id,
+            jobTitle: job.title,
+            companyName: 'Test Company',
+            companyId: job.companyId,
+            branchId: job.branchId,
+            status: 'FORWARDED',
+            note: 'Strong match',
+            interviewAt: null,
+            interviewLocation: null,
+            interviewNote: null,
+            interviewAttendance: null,
+            interviewResult: null,
+            interviewFeedback: null,
+            interviewOutcomeAt: null,
+            interviewOutcomeBy: null,
+            employerInterviewAt: null,
+            employerInterviewLocation: null,
+            employerInterviewNote: null,
+            employerDecision: null,
+            employerDecisionNote: null,
+            applicantRefusalReason: null,
+            createdAt: '2026-11-30T12:00:00.000Z',
+            updatedAt: '2026-11-30T12:00:00.000Z',
           },
         ]}
       />,
@@ -88,6 +106,11 @@ describe('Employer JobDetailPanel', () => {
     expect(screen.getByText('Shahrah-e-Faisal, Karachi')).toBeInTheDocument();
     expect(screen.getByText('Referred candidates')).toBeInTheDocument();
     expect(screen.getByText('Fatima Noor')).toBeInTheDocument();
+    expect(screen.getByText('Referred')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /view candidate/i })).toHaveAttribute(
+      'href',
+      `/employer/jobs/${job.id}/candidates/00000000-0000-4000-8000-000000000020`,
+    );
     expect(screen.getByRole('button', { name: 'Shortlist' })).toBeDisabled();
   });
 });

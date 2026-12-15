@@ -974,10 +974,9 @@ export const isDirectReferrableApplicant = isReferrableApplicant;
  * (same machine transition, same notifications). Otherwise it creates the
  * application and forwards it in one transaction, audited as both a
  * shortlist and a referral, so the history reads the same as the two-step
- * flow. The employer no longer sees the candidate on /employer/referrals
- * (sidebar entry removed 2026-11-12) and can no longer record a decision
- * on the referral — the application is still forwarded to the employer's
- * company, and staff match-review is unaffected.
+ * flow. The employer sees the candidate under "Referred candidates" on
+ * their job page (2026-12-15) and can schedule an interview, hold,
+ * extend an offer, or reject from the candidate page.
  */
 export async function referApplicantToEmployerForJob(
   ctx: SignedIn,

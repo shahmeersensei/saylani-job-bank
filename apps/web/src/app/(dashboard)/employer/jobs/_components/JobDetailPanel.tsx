@@ -9,7 +9,8 @@ import {
   MEDICAL_COVERAGE_LABELS,
   SHIFT_TYPE_LABELS,
 } from '@jobbank/shared';
-import type { JobApplicantReferralView, JobView } from '@/domains/job';
+import type { JobView } from '@/domains/job';
+import type { EmployerReferralView } from '@/domains/placement';
 import { apiFetch, friendlyApiError } from '@/lib/api/client';
 import { Badge, Button, Link } from '@/components/atoms';
 import { Modal, toast } from '@/components/molecules';
@@ -30,7 +31,8 @@ interface Props {
   designationLabel?: string | null;
   /** Where the employer screens live: staff consoles use their own path. */
   basePath?: string;
-  referrals?: JobApplicantReferralView[];
+  /** Candidates staff referred to this job (FORWARDED onward). */
+  referrals?: EmployerReferralView[];
   cityLabels?: Record<string, string>;
 }
 
@@ -60,6 +62,21 @@ const TRANSITION_STATUS: Record<string, string> = {
   resume: 'OPEN',
   close: 'CLOSED',
   reopen: 'OPEN',
+};
+
+const REFERRAL_STATUS_LABELS: Record<
+  string,
+  { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' | 'info' }
+> = {
+  FORWARDED: { label: 'Referred', tone: 'info' },
+  EMPLOYER_INTERVIEW_SCHEDULED: { label: 'Interview scheduled', tone: 'info' },
+  EMPLOYER_INTERVIEW_POSTPONED: { label: 'Interview postponed', tone: 'warning' },
+  EMPLOYER_INTERVIEW_CANCELLED: { label: 'Interview cancelled', tone: 'warning' },
+  ON_HOLD: { label: 'On hold', tone: 'warning' },
+  OFFER_EXTENDED: { label: 'Offer extended', tone: 'success' },
+  EMPLOYER_REJECTED: { label: 'Not selected', tone: 'danger' },
+  APPLICANT_REFUSED: { label: 'Offer refused', tone: 'danger' },
+  HIRED: { label: 'Hired', tone: 'success' },
 };
 
 function KV({ label, value }: { label: string; value: string | number | null | undefined }) {
@@ -237,19 +254,31 @@ export function JobDetailPanel({
           <p className="text-fg-muted text-sm">No candidates have been referred to this job.</p>
         ) : (
           <ul className="divide-border divide-y">
-            {referrals.map((referral) => (
-              <li key={referral.id} className="flex items-center justify-between gap-3 py-3">
-                <div>
-                  <p className="text-fg text-sm font-medium">
-                    {referral.applicantName ?? 'Candidate'}
-                  </p>
-                  <p className="text-fg-muted text-xs">
-                    Referred {new Date(referral.referredAt).toLocaleDateString('en-PK')}
-                  </p>
-                </div>
-                <Badge tone="success">Referred</Badge>
-              </li>
-            ))}
+            {referrals.map((referral) => {
+              const status = REFERRAL_STATUS_LABELS[referral.status] ?? {
+                label: referral.status,
+                tone: 'neutral' as const,
+              };
+              return (
+                <li key={referral.id} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-fg text-sm font-medium">{referral.applicantName}</p>
+                    <p className="text-fg-muted text-xs">
+                      Referred {new Date(referral.createdAt).toLocaleDateString('en-PK')}
+                      {referral.note ? ` · “${referral.note}”` : ''}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge tone={status.tone}>{status.label}</Badge>
+                    <Link href={`${basePath}/jobs/${job.id}/candidates/${referral.id}`}>
+                      <Button size="sm" variant="secondary">
+                        View candidate
+                      </Button>
+                    </Link>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

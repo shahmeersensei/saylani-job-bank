@@ -616,7 +616,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
             </FormField>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid items-start gap-4 sm:grid-cols-2">
             <FormField
               label="Gender preference"
               id={fieldControlId('genderPreference')}
@@ -643,7 +643,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
             </FormField>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid items-start gap-4 sm:grid-cols-2">
             <FormField
               label="Min salary (PKR/month)"
               hint="Minimum salary is PKR 41,700"
@@ -685,7 +685,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
           </FormField>
 
           <FormField label="Languages required">
-            <div className="flex gap-6">
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
               {JOB_LANGUAGE_CODES.map((code) => (
                 <label key={code} className="flex cursor-pointer items-center gap-2">
                   <input
@@ -725,11 +725,11 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
           hint="Add the skills candidates should have for this role."
         >
           {/* Add skill row */}
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
             <FormField
               label="Skill"
               hint="Type any skill, e.g. React, Next.js — no fixed list."
-              className="min-w-[180px] flex-1"
+              className="w-full min-w-0 flex-1 sm:min-w-[180px]"
               id={fieldControlId('skills')}
               error={errors.skills}
             >
@@ -743,7 +743,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
               />
             </FormField>
 
-            <FormField label="Proficiency level" className="min-w-[160px]">
+            <FormField label="Proficiency level" className="w-full sm:w-auto sm:min-w-[160px]">
               <Select
                 value={pickLevel}
                 onChange={(e) => setPickLevel(e.target.value as SkillLevel)}
@@ -802,7 +802,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
 
         {/* ─── Benefits & Perks ─────────────────────────────────────────── */}
         <Section title="Benefits & Perks">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid items-start gap-4 sm:grid-cols-2">
             <FormField
               label="OPD limit (PKR)"
               hint="Leave blank for no OPD cover"
@@ -848,7 +848,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
             </FormField>
           )}
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid items-start gap-4 sm:grid-cols-3">
             <FormField
               label="Annual leave (days / year)"
               id={fieldControlId('annualLeaveDays')}
@@ -907,7 +907,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
 
           {bonusTier !== 'NONE' && (
             <>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid items-start gap-4 sm:grid-cols-2">
                 <FormField
                   label="Bonus calculated on"
                   required
@@ -951,7 +951,7 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
             </>
           )}
 
-          <div className="grid grid-cols-2 gap-x-8 gap-y-3 pt-1">
+          <div className="grid gap-x-8 gap-y-3 pt-1 min-[420px]:grid-cols-2">
             {(
               [
                 [fuelAllowance, setFuelAllowance, 'Fuel allowance'],

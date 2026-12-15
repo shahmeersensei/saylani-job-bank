@@ -803,8 +803,10 @@ function LocationStep({
             onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
           />
         </FormField>
-        {searching && <p className="text-fg-muted mt-1 text-xs">Searching…</p>}
-        {!searching && searchNote && <p className="text-fg-muted mt-1 text-xs">{searchNote}</p>}
+        <div className="mt-1 min-h-4">
+          {searching && <p className="text-fg-muted text-xs">Searching…</p>}
+          {!searching && searchNote && <p className="text-fg-muted text-xs">{searchNote}</p>}
+        </div>
         {showSuggestions && (
           <ul className="border-border bg-surface absolute top-full z-10 mt-1 w-full overflow-hidden rounded-xl border shadow-lg">
             {suggestions.map((r, i) => (
@@ -822,11 +824,13 @@ function LocationStep({
         )}
       </div>
 
-      {hasCoords && (
-        <p className="text-fg-muted text-xs">
-          Coordinates: {lat.toFixed(6)}, {lng.toFixed(6)}
-        </p>
-      )}
+      <div className="min-h-4">
+        {hasCoords && (
+          <p className="text-fg-muted text-xs">
+            Coordinates: {lat.toFixed(6)}, {lng.toFixed(6)}
+          </p>
+        )}
+      </div>
 
       <FormField
         label="Full address"
