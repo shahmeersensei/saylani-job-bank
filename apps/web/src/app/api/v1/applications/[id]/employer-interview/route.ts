@@ -9,18 +9,18 @@ import { apiHandler, ok, created } from '@/domains/shared/http';
 
 const params = z.object({ id: z.uuid() });
 
-/** POST /api/v1/applications/{id}/employer-interview — employer schedules an interview. */
+/** POST /api/v1/applications/{id}/employer-interview — employer schedules their interview. */
 export const POST = apiHandler({
-  permission: 'interview:schedule_employer',
+  permission: 'decision:employer',
   params,
   body: scheduleEmployerInterviewSchema,
   handler: async ({ ctx, actor, params: p, body }) =>
     created(await scheduleEmployerInterview({ ...ctx, actor: actor! }, p.id, body)),
 });
 
-/** PATCH /api/v1/applications/{id}/employer-interview — employer updates interview status. */
+/** PATCH /api/v1/applications/{id}/employer-interview — employer reschedules, postpones or cancels. */
 export const PATCH = apiHandler({
-  permission: 'interview:schedule_employer',
+  permission: 'decision:employer',
   params,
   body: updateEmployerInterviewStatusSchema,
   handler: async ({ ctx, actor, params: p, body }) =>

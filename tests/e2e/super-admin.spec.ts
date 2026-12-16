@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-/** Shared dev credentials — see packages/db/src/seed/dev-data.ts. */
-const DEV_PASSWORD = 'JobBank-Dev-2026!';
+import { DEV_PASSWORD } from './dev-credentials';
 
 /** Seeded Super Admin (2FA not enrolled). */
 const SUPER_ADMIN_EMAIL = 'superadmin@jobbank.local';

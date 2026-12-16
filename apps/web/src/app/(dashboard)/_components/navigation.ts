@@ -3,7 +3,7 @@ import { ROLE_HOME } from '@jobbank/shared';
 import {
   Bell,
   Building2,
-  CheckSquare,
+  Calendar,
   Contact,
   FileText,
   Briefcase,
@@ -27,7 +27,10 @@ export interface NavItemConfig {
  * Sidebar per role. Each module adds its pages here as they are delivered
  * (only routes that exist are listed — no dead links).
  */
-export function navigationFor(role: Role): { title?: string; items: NavItemConfig[] }[] {
+export function navigationFor(
+  role: Role,
+  opts: { hideEmployerJobs?: boolean } = {},
+): { title?: string; items: NavItemConfig[] }[] {
   const overview: NavItemConfig = {
     href: ROLE_HOME[role],
     label: 'Overview',
@@ -64,11 +67,17 @@ export function navigationFor(role: Role): { title?: string; items: NavItemConfi
         {
           items: [
             overview,
-            { href: '/branch-admin/applicants', label: 'Applicants', icon: Contact },
             { href: '/branch-admin/companies', label: 'Companies', icon: Building2 },
+            { href: '/branch-admin/applicants', label: 'Applicants', icon: Contact },
             { href: '/branch-admin/jobs', label: 'Jobs', icon: Briefcase },
             { href: '/branch-admin/staff', label: 'Staff', icon: Users },
             { href: '/branch-admin/settings', label: 'Branch settings', icon: SlidersHorizontal },
+            // 2026-12-03: 'Applications to review' removed from the branch
+            // admin sidebar too — same as staff. The page still exists at
+            // its URL and the in-card review action on the applicant page
+            // is untouched. 'Calls' was removed the same day: the sidebar
+            // entry AND the /branch-admin/calls page are gone (the shared
+            // CallListPage stays — the staff calls page still uses it).
           ],
         },
       ];
@@ -77,14 +86,43 @@ export function navigationFor(role: Role): { title?: string; items: NavItemConfi
         {
           items: [
             overview,
-            { href: '/verifier/queue', label: 'Verification queue', icon: CheckSquare },
+            { href: '/verifier/companies', label: 'Companies', icon: Building2 },
+            { href: '/verifier/jobs', label: 'Jobs', icon: Briefcase },
           ],
         },
       ];
     case 'STAFF':
       return [
         {
-          items: [overview, { href: '/staff/applicants', label: 'Applicants', icon: Contact }],
+          items: [
+            overview,
+            { href: '/staff/applicants', label: 'Applicants', icon: Contact },
+            { href: '/staff/jobs', label: 'Jobs', icon: Briefcase },
+            // 2026-12-03: 'Applications to review' and 'Referrals' were
+            // removed from the staff sidebar — reviewing is reached from
+            // the applicant page, and scheduling/referring are the
+            // interviewer's job (Option B, 0052), not staff's. The pages
+            // still exist at their URLs; only the nav entries are gone.
+            // Branch Admin keeps its own 'Applications to review'.
+          ],
+        },
+      ];
+    case 'INTERVIEWER_SCHEDULER':
+      return [
+        {
+          items: [
+            overview,
+            {
+              href: '/interviewer-scheduler/interviews',
+              label: 'Interviews',
+              icon: Calendar,
+            },
+            {
+              href: '/interviewer-scheduler/applicants',
+              label: 'Applicants',
+              icon: Contact,
+            },
+          ],
         },
       ];
     case 'APPLICANT':
@@ -106,8 +144,13 @@ export function navigationFor(role: Role): { title?: string; items: NavItemConfi
           items: [
             overview,
             { href: '/employer/company', label: 'Company', icon: Building2 },
-            { href: '/employer/jobs', label: 'Jobs', icon: Briefcase },
-            { href: '/employer/referrals', label: 'Referrals', icon: Users },
+            // No visible jobs (own postings or referrals) → no Jobs section.
+            ...(opts.hideEmployerJobs
+              ? []
+              : [{ href: '/employer/jobs', label: 'Jobs', icon: Briefcase }]),
+            // Employer referrals were removed end-to-end (2026-11-12): no nav
+            // entry, no referral review page. E-R1 is resolved by removing the
+            // orphaned UI, not by re-enabling a retired workflow.
           ],
         },
       ];

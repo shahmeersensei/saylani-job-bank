@@ -20,6 +20,9 @@ export function SearchBar({
   onSearchRef.current = onSearch;
 
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    setValue(defaultValue);
+  }, [defaultValue]);
 
   const schedule = (next: string) => {
     clearTimeout(timer.current);

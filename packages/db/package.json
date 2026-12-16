@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema/index.ts",
+    "./check-messages": "./src/check-messages.ts",
     "./migrate": "./src/scripts/migrate.ts",
     "./seed": "./src/scripts/seed.ts",
     "./seed/dev-data": "./src/seed/dev-data.ts"
@@ -14,6 +15,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/scripts/migrate.ts",
     "db:seed": "tsx src/scripts/seed.ts",
+    "db:create-super-admin": "tsx src/scripts/create-super-admin.ts",
     "db:studio": "drizzle-kit studio",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -27,10 +29,11 @@
   "devDependencies": {
     "@jobbank/config": "workspace:*",
     "@types/node": "^24.0.0",
-    "better-auth": "1.7.6",
+    "better-auth": "1.7.7",
     "dotenv": "^17.0.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.5",
+    "next": "15.5.29",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
     "vitest": "^5.0.3"

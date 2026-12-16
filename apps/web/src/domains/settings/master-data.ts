@@ -9,10 +9,11 @@ import {
   type MasterDataItem,
   type MasterDataType,
 } from '@jobbank/shared';
-import { and, asc, eq, gte, inArray, lt, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, ne, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { runCommand, type RequestContext } from '@/domains/shared/audit';
 import { ConflictError, NotFoundError, ValidationError, zodIssues } from '@/domains/shared/errors';
+import { MAX_UNPAGINATED_LIST_ROWS } from '@/domains/shared/pagination';
 import { assertPermission, hasPermission, type Actor } from '@/domains/shared/scope';
 import { db, type DbExecutor } from '@/lib/db';
 
@@ -81,7 +82,8 @@ export async function listMasterData(
     .select(columns)
     .from(md)
     .where(and(...conditions))
-    .orderBy(asc(md.sortOrder), asc(md.label));
+    .orderBy(asc(md.sortOrder), asc(md.label))
+    .limit(MAX_UNPAGINATED_LIST_ROWS);
 }
 
 /** Items of one type with the given codes (active or not), for validating stored references. */
@@ -282,12 +284,24 @@ export const updateHolidaySchema = createHolidaySchema.partial().extend({
 export type CreateHolidayInput = z.infer<typeof createHolidaySchema>;
 export type UpdateHolidayInput = z.infer<typeof updateHolidaySchema>;
 
-/** Holidays in date order; a year narrows the list. */
-export async function listHolidays(query: { year?: number } = {}): Promise<Holiday[]> {
-  const where = query.year
-    ? and(gte(h.date, `${query.year}-01-01`), lt(h.date, `${query.year + 1}-01-01`))
-    : undefined;
-  return db.select(holidayColumns).from(h).where(where).orderBy(asc(h.date));
+/** Holidays in date order; a year narrows the list. Inactive holidays are only shown to managers (same rule as listMasterData) — any signed-in user could otherwise see deactivated holidays. */
+export async function listHolidays(
+  actor: Actor,
+  query: { year?: number; includeInactive?: boolean } = {},
+): Promise<Holiday[]> {
+  const showInactive = query.includeInactive && hasPermission(actor, 'master_data:manage');
+  const conditions: SQL[] = [];
+  if (query.year)
+    conditions.push(
+      and(gte(h.date, `${query.year}-01-01`), lt(h.date, `${query.year + 1}-01-01`))!,
+    );
+  if (!showInactive) conditions.push(eq(h.isActive, true));
+  return db
+    .select(holidayColumns)
+    .from(h)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(asc(h.date))
+    .limit(MAX_UNPAGINATED_LIST_ROWS);
 }
 
 /** Active holiday dates (for the working-day calendar). */
@@ -326,6 +340,17 @@ export async function updateHoliday(
       const before = await getHoliday(id, tx);
       const changes = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       if (Object.keys(changes).length === 0) return;
+      // Same duplicate-date check as create, excluding this row (M22): without
+      // it an edit onto another holiday's date fails only at the DB index as a
+      // generic PG-23505 409.
+      if (typeof changes.date === 'string') {
+        const date = changes.date;
+        const [taken] = await tx
+          .select({ id: h.id })
+          .from(h)
+          .where(and(eq(h.date, date), ne(h.id, id)));
+        if (taken) throw new ConflictError(`${date} is already a holiday`);
+      }
       await tx.update(h).set(changes).where(eq(h.id, id));
       audit({
         action:

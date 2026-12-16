@@ -6,6 +6,7 @@ import { PUT as putLocation } from '@/app/api/v1/applicants/me/location/route';
 import { DELETE as removeDocument } from '@/app/api/v1/applicants/me/documents/[id]/route';
 import { POST as confirmDocument } from '@/app/api/v1/applicants/me/documents/[id]/confirm/route';
 import { GET as documentUrl } from '@/app/api/v1/applicants/me/documents/[id]/url/route';
+import { PUT as uploadDocument } from '@/app/api/v1/applicants/me/documents/[id]/upload/route';
 import {
   GET as documentTypes,
   POST as presignDocument,
@@ -13,6 +14,7 @@ import {
 import { db } from '@/lib/db';
 import {
   Jar,
+  BASE,
   bodyOf,
   call,
   clearRateLimits,
@@ -104,11 +106,14 @@ async function upload(
   expect(presigned.status).toBe(201);
   const presignBody = await bodyOf<PresignBody>(presigned);
   const { documentId, upload: put } = presignBody.data;
-  const stored = await fetch(put.url, {
-    method: put.method,
-    headers: put.headers,
-    body: bytes,
-  });
+  const uploadUrl = new URL(put.url, BASE);
+  expect(uploadUrl.origin).toBe(new URL(BASE).origin);
+  const headers = new Headers(put.headers);
+  headers.set('cookie', session.header());
+  const stored = await uploadDocument(
+    new Request(uploadUrl, { method: put.method, headers, body: bytes }),
+    { params: Promise.resolve({ id: documentId }) },
+  );
   expect(stored.status).toBe(200);
   const confirmed = await call(confirmDocument, `${TYPES_PATH}/${documentId}/confirm`, {
     method: 'POST',
@@ -258,7 +263,7 @@ describe('POST /api/v1/applicants/me/documents ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚�
     expect((error.issues as Array<{ path: string }>)[0]!.path).toBe('typeCode');
   });
 
-  it('returns a presigned PUT the browser can use', async () => {
+  it('returns a same-origin PUT route the browser can use', async () => {
     const response = await call(presignDocument, TYPES_PATH, {
       method: 'POST',
       body: {
@@ -273,7 +278,7 @@ describe('POST /api/v1/applicants/me/documents ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚�
     const body = await bodyOf<PresignBody>(response);
     expect(body.data.documentId).toBeTruthy();
     expect(body.data.upload.method).toBe('PUT');
-    expect(body.data.upload.url).toContain('http');
+    expect(body.data.upload.url).toBe(`${TYPES_PATH}/${body.data.documentId}/upload`);
     expect(body.data.upload.headers['Content-Type']).toBe('image/png');
   });
 });
@@ -338,7 +343,14 @@ describe('POST /api/v1/applicants/me/documents/{id}/confirm', () => {
     });
     expect(presigned.status).toBe(201);
     const { documentId, upload: put } = (await bodyOf<PresignBody>(presigned)).data;
-    const stored = await fetch(put.url, { method: 'PUT', headers: put.headers, body: PNG });
+    const uploadUrl = new URL(put.url, BASE);
+    expect(uploadUrl.origin).toBe(new URL(BASE).origin);
+    const headers = new Headers(put.headers);
+    headers.set('cookie', jar.header());
+    const stored = await uploadDocument(
+      new Request(uploadUrl, { method: put.method, headers, body: PNG }),
+      { params: Promise.resolve({ id: documentId }) },
+    );
     expect(stored.status).toBe(200);
 
     const confirmed = await call(confirmDocument, `${TYPES_PATH}/${documentId}/confirm`, {
@@ -441,7 +453,7 @@ describe('GET /api/v1/applicants/me/documents/{id}/url', () => {
     expect(response.status).toBe(200);
     const body = await bodyOf<{ data: { url: string; expiresAt: string } }>(response);
     expect(typeof body.data.url).toBe('string');
-    expect(body.data.url).toContain('http');
+    expect(body.data.url).toBe(`/api/v1/applicants/me/documents/${uploadedCnicId}/download`);
     const expiresAt = Date.parse(body.data.expiresAt);
     expect(Number.isNaN(expiresAt)).toBe(false);
     expect(expiresAt).toBeGreaterThanOrEqual(before + 100_000);
@@ -494,7 +506,7 @@ describe('DELETE /api/v1/applicants/me/documents/{id}', () => {
     expect(response.status).toBe(409);
     const error = await errorOf(response);
     expect(error.code).toBe('CONFLICT');
-    expect(error.message).toContain('Required documents');
+    expect(error.message).toMatch(/document is required.*cannot be removed/i);
   }, 30_000);
 
   it('removes an optional document from the current list', async () => {

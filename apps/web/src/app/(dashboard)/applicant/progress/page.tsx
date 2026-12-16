@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ApplicationView } from '@/domains/placement';
+import { formatDate, formatDateTime } from '@/lib/format/date';
+import { AcceptOfferButton } from './_components/AcceptOfferButton';
 import { RefuseOfferButton } from './_components/RefuseOfferButton';
 import { ApplicantChatPanel } from './_components/ApplicantChatPanel';
 
@@ -25,10 +27,13 @@ interface Stage {
 }
 
 const STAGES: Record<string, Stage> = {
+  APPLIED: { label: 'Application submitted · awaiting review', icon: Clock, tone: 'info' },
   SHORTLISTED: { label: 'Shortlisted', icon: TrendingUp, tone: 'info' },
   INTERVIEW_SCHEDULED: { label: 'Interview Scheduled', icon: CalendarCheck, tone: 'warning' },
   INTERVIEW_POSTPONED: { label: 'Interview Postponed', icon: Clock, tone: 'warning' },
   INTERVIEW_CANCELLED: { label: 'Interview Cancelled', icon: CalendarX, tone: 'neutral' },
+  INTERVIEW_PASSED: { label: 'Interview Passed', icon: CheckCircle2, tone: 'success' },
+  INTERVIEW_FAILED: { label: 'Interview Not Passed', icon: XCircle, tone: 'danger' },
   FORWARDED: { label: 'Referred to Employer', icon: TrendingUp, tone: 'info' },
   EMPLOYER_INTERVIEW_SCHEDULED: {
     label: 'Interview with Employer',
@@ -105,10 +110,7 @@ async function ApplicationCard({
         >
           <p className="font-semibold">Job Bank Interview</p>
           <p>
-            {new Date(app.interviewAt).toLocaleString('en-PK', {
-              dateStyle: 'full',
-              timeStyle: 'short',
-            })}
+            {formatDateTime(app.interviewAt)}
             {app.interviewLocation ? ` · ${app.interviewLocation}` : ''}
           </p>
         </div>
@@ -121,21 +123,19 @@ async function ApplicationCard({
         >
           <p className="font-semibold">Employer Interview</p>
           <p>
-            {new Date(app.employerInterviewAt).toLocaleString('en-PK', {
-              dateStyle: 'full',
-              timeStyle: 'short',
-            })}
+            {formatDateTime(app.employerInterviewAt)}
             {app.employerInterviewLocation ? ` · ${app.employerInterviewLocation}` : ''}
           </p>
         </div>
       )}
 
-      {/* Offer extended — show refuse button */}
+      {/* Offer extended — show accept / refuse buttons */}
       {app.status === 'OFFER_EXTENDED' && (
-        <div className="mt-4 flex items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <p className="text-success-soft-fg text-sm font-semibold">
             You have received a job offer!
           </p>
+          <AcceptOfferButton applicationId={app.id} jobTitle={app.jobTitle} />
           <RefuseOfferButton applicationId={app.id} />
         </div>
       )}
@@ -159,9 +159,7 @@ async function ApplicationCard({
         </div>
       )}
 
-      <p className="text-fg-muted mt-3 text-xs">
-        Last updated {new Date(app.updatedAt).toLocaleDateString('en-PK')}
-      </p>
+      <p className="text-fg-muted mt-3 text-xs">Last updated {formatDate(app.updatedAt)}</p>
     </article>
   );
 }
@@ -185,7 +183,8 @@ export default async function ApplicantProgressPage() {
           style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}
         >
           <p className="text-fg-muted text-sm">
-            No applications yet. Staff will shortlist you for jobs that match your profile.
+            No applications yet. Browse public jobs and apply; Job Bank staff will review each
+            application.
           </p>
         </div>
       ) : (

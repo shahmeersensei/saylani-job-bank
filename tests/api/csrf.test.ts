@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
 import { POST as logout } from '@/app/api/v1/auth/logout/route';
 import { POST as login } from '@/app/api/v1/auth/login/route';
-import { call, errorOf } from './helpers';
+import { BASE, call, errorOf } from './helpers';
 
-const SAFE_ORIGIN = 'http://localhost:3000';
+const SAFE_ORIGIN = new URL(BASE).origin;
 
 describe('CSRF origin guard on unsafe methods', () => {
   it('blocks a cross-site Origin header', async () => {

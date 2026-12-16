@@ -1,17 +1,20 @@
 import { z } from 'zod';
 import { pakistanPointSchema } from './applicant';
 import { passwordSchema, sixDigitCodeSchema } from './auth';
-import { DOCUMENT_MIME_TYPES, masterDataCodeSchema } from './master-data';
+import { masterDataCodeSchema } from './master-data';
+import { pkPhoneSchema } from './phone';
 
 /**
  * Company & verification contracts (M7), shared by the API and the UI.
  * Owner decisions (2026-10-02, all recommended defaults): employers sign up with email +
- * password after confirming a 6-digit code; one company per employer account; documents
- * required per legal structure; NTN required and unique among non-rejected companies; the
- * nearest branch to the head office is suggested; claim-based verifier queue with automatic
- * conflict-of-interest checks; SLA = 2 working days, paused while waiting for the employer;
- * rejected companies may correct and submit again; legal details lock once verified;
- * Branch Admin suspends/reinstates; only verifiers and Super Admin see unverified companies.
+ * password after confirming a 6-digit code; one company per employer account
+ * (2026-11-17: an employer creates and runs one company at a time); NTN required and unique
+ * among non-rejected companies; the nearest branch to the head office is suggested;
+ * claim-based verifier queue with automatic conflict-of-interest checks; SLA = 2 working
+ * days, paused while waiting for the employer; rejected companies may correct and submit
+ * again; legal details lock once verified; Branch Admin suspends/reinstates; only verifiers
+ * and Super Admin see unverified companies. Company documents were removed entirely
+ * (2026-12-09): no document is required, uploaded or reviewed for a company any more.
  */
 
 // ─── Statuses ──────────────────────────────────────────────────────────
@@ -117,38 +120,6 @@ export const LEGAL_STRUCTURE_LABELS: Record<LegalStructure, string> = {
   NGO_TRUST: 'NGO, trust or society',
 };
 
-/**
- * Default required documents per legal structure (owner decision 3). Seeded into
- * `company_document_requirements`; Super Admin can change them later.
- */
-export const DEFAULT_COMPANY_DOCUMENT_REQUIREMENTS: Record<LegalStructure, readonly string[]> = {
-  SOLE_PROPRIETOR: ['AUTHORISED_PERSON_CNIC', 'ADDRESS_PROOF', 'NTN_CERTIFICATE'],
-  PARTNERSHIP: [
-    'AUTHORISED_PERSON_CNIC',
-    'ADDRESS_PROOF',
-    'NTN_CERTIFICATE',
-    'BUSINESS_REGISTRATION',
-  ],
-  PRIVATE_LIMITED: [
-    'AUTHORISED_PERSON_CNIC',
-    'ADDRESS_PROOF',
-    'SECP_REGISTRATION',
-    'NTN_CERTIFICATE',
-  ],
-  PUBLIC_LIMITED: [
-    'AUTHORISED_PERSON_CNIC',
-    'ADDRESS_PROOF',
-    'SECP_REGISTRATION',
-    'NTN_CERTIFICATE',
-  ],
-  NGO_TRUST: [
-    'AUTHORISED_PERSON_CNIC',
-    'ADDRESS_PROOF',
-    'BUSINESS_REGISTRATION',
-    'AUTHORISATION_LETTER',
-  ],
-};
-
 export const COMPANY_SIZE_BANDS = ['1_10', '11_50', '51_200', '201_500', '500_PLUS'] as const;
 export type CompanySizeBand = (typeof COMPANY_SIZE_BANDS)[number];
 
@@ -163,12 +134,6 @@ export const COMPANY_SIZE_LABELS: Record<CompanySizeBand, string> = {
 export const COMPANY_LOCATION_KINDS = ['HQ', 'SITE'] as const;
 export type CompanyLocationKind = (typeof COMPANY_LOCATION_KINDS)[number];
 
-export const COMPANY_DOCUMENT_STATUSES = ['PENDING_UPLOAD', 'UPLOADED', 'INFECTED'] as const;
-export type CompanyDocumentStatus = (typeof COMPANY_DOCUMENT_STATUSES)[number];
-
-export const DOCUMENT_REVIEW_STATUSES = ['PENDING', 'ACCEPTED', 'REJECTED'] as const;
-export type DocumentReviewStatus = (typeof DOCUMENT_REVIEW_STATUSES)[number];
-
 export const COMPANY_MEMBER_ROLES = ['OWNER'] as const;
 export type CompanyMemberRole = (typeof COMPANY_MEMBER_ROLES)[number];
 
@@ -177,6 +142,14 @@ export type CompanyMemberRole = (typeof COMPANY_MEMBER_ROLES)[number];
 /**
  * National Tax Number: "1234567-8" (7 digits + check digit), an older 7-digit NTN, or the
  * 13-digit CNIC-based NTN of an individual. Stored as "1234567-8", "1234567" or 13 digits.
+ *
+ * M17 (PARTIAL, 2026-11-08): only the format is validated. The 8th digit is a check
+ * digit, but the FBR check-digit algorithm could not be verified against any reliable
+ * in-repo source — the only NTN values in the repo are the placeholder "1234567-8"
+ * (seed data, tests, form placeholders), which is not a known-good NTN to validate
+ * an algorithm against. Do NOT guess or invent the algorithm: implementing an
+ * unverified check digit would reject valid NTNs. Confirm the algorithm (FBR
+ * documentation or a set of known-valid NTNs) before adding check-digit validation.
  */
 export const ntnSchema = z
   .string('Enter the NTN')
@@ -193,18 +166,22 @@ export const ntnSchema = z
       .regex(/^(\d{7}(-\d)?|[1-9]\d{12})$/, 'Enter the NTN, e.g. 1234567-8 or a 13-digit CNIC'),
   );
 
-/** Pakistani mobile or landline → E.164 ("021 3456 7890" → "+922134567890"). */
-export const pkPhoneSchema = z
-  .string('Enter a phone number')
-  .transform((value) => {
-    let digits = value.replace(/\D/g, '');
-    if (digits.startsWith('0092')) digits = digits.slice(4);
-    else if (digits.startsWith('92') && digits.length >= 11) digits = digits.slice(2);
-    else if (digits.startsWith('0')) digits = digits.slice(1);
-    return digits;
-  })
-  .pipe(z.string().regex(/^[1-9]\d{8,9}$/, 'Enter a Pakistani phone number, e.g. 0300 1234567'))
-  .transform((national) => `+92${national}`);
+/**
+ * NTN for staff field-visit onboarding only (2026-11-13, user): NTN is NOT
+ * mandatory there — a company visited in the field may not share its NTN on
+ * the spot. Blank / missing parses to null; a filled value still gets the
+ * full ntnSchema format check. The employer self-registration schema keeps
+ * the required `ntnSchema` above, so this does not loosen employer sign-up.
+ */
+export const optionalNtnSchema = z
+  .preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+    ntnSchema.nullable(),
+  )
+  // A missing key parses to null, not undefined: Zod skips an optional
+  // field's inner schema when the key is absent, so the default — not the
+  // preprocess above — is what normalises a missing NTN.
+  .default(null);
 
 const optionalText = (max: number) =>
   z
@@ -215,24 +192,45 @@ const optionalText = (max: number) =>
     .transform((value) => (value ? value : null));
 
 const optionalEmail = z
-  .email('Enter a valid email address')
-  .trim()
-  .toLowerCase()
-  .max(254)
-  .nullish()
-  .or(z.literal('').transform(() => null))
-  .transform((value) => value ?? null);
+  .preprocess(
+    (value) => (typeof value === 'string' ? value.trim().toLowerCase() : value),
+    z
+      .union([
+        z
+          .email('Enter a valid email address')
+          .max(254)
+          .refine((value) => value.slice(value.lastIndexOf('@') + 1).includes('.'), {
+            message: 'Enter an email with a valid domain',
+          }),
+        z.literal(''),
+      ])
+      .nullish(),
+  )
+  .transform((value) => value || null);
 
 const websiteSchema = z
-  .string()
-  .trim()
-  .max(200)
-  .nullish()
+  .preprocess(
+    (value) => (typeof value === 'string' ? value.trim() : value),
+    z.string().max(200).nullish(),
+  )
   .transform((value) => {
     if (!value) return null;
     return /^https?:\/\//i.test(value) ? value : `https://${value}`;
   })
-  .pipe(z.url('Enter a website address, e.g. www.example.com').nullable());
+  .pipe(
+    z
+      .url('Enter a valid website address, e.g. https://example.com')
+      .nullable()
+      .refine((value) => {
+        if (!value) return true;
+        const parsed = new URL(value);
+        return (
+          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+          parsed.hostname.includes('.') &&
+          !/^\d+(?:\.\d+)+$/.test(parsed.hostname)
+        );
+      }, 'Enter a valid website address with a domain name'),
+  );
 
 const reason = z.string().trim().min(5, 'Give a short reason (at least 5 characters)').max(500);
 const note = (message: string) => z.string().trim().min(10, message).max(2000);
@@ -274,6 +272,67 @@ const companyFields = {
 export const registerCompanySchema = z.object(companyFields);
 export type RegisterCompanyInput = z.infer<typeof registerCompanySchema>;
 
+/**
+ * Staff field-visit onboarding: a Saylani staff member visits a company
+ * and registers it on its behalf.
+ * Few required fields so the form is quick to fill during/after a visit; the rest is
+ * completable later. Legal structure and company size stay required: the database keeps
+ * them NOT NULL, so making them optional would need a migration. NTN is optional
+ * here (2026-11-13): the database column is nullable from migration 0047, and the
+ * duplicate-NTN checks in domains/company/staff.ts are skipped when it is null.
+ */
+export const staffOnboardCompanySchema = z.object({
+  ...companyFields,
+  // NTN is optional here (see optionalNtnSchema): overrides the required
+  // ntn from companyFields, which employer self-registration keeps.
+  ntn: optionalNtnSchema,
+  branchId: z.uuid('Choose a branch'),
+  contactName: z
+    .string('Enter the contact person’s name')
+    .trim()
+    .min(3, 'Enter the contact person’s full name')
+    .max(120),
+  contactDesignation: optionalText(120),
+  contactPhone: pkPhoneSchema,
+  contactEmail: optionalEmail,
+  visitDate: z
+    .string('Choose the visit date')
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose the visit date')
+    .refine((value) => {
+      // Reject impossible calendar dates (e.g. 2026-02-30), which the
+      // format regex alone would accept.
+      const [year, month, day] = value.split('-').map(Number);
+      const date = new Date(Date.UTC(year!, month! - 1, day));
+      return (
+        date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month! - 1 &&
+        date.getUTCDate() === day
+      );
+    }, 'Choose a real calendar date')
+    .refine((value) => {
+      // Compare date strings in Asia/Karachi so a visit "today" in Pakistan
+      // is never rejected by a server running in another timezone.
+      const today = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Karachi',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+      return value <= today;
+    }, 'The visit date cannot be in the future'),
+  headOfficeAddress: optionalText(300),
+  otherSites: optionalText(500),
+  workforceRoles: optionalText(300),
+  workforceType: optionalText(300),
+  workforceShifts: optionalText(300),
+  workforceOpenings: optionalText(60),
+  yearsInBusiness: optionalText(60),
+  previousHiring: optionalText(500),
+  certifications: optionalText(500),
+  additionalNotes: optionalText(2000),
+});
+export type StaffOnboardCompanyInput = z.infer<typeof staffOnboardCompanySchema>;
+
 /** Every field optional and without defaults (a default would overwrite on every PATCH). */
 export const updateCompanySchema = z.object(companyFields).partial();
 export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>;
@@ -296,9 +355,30 @@ export const correctCompanySchema = z
   });
 
 export const companyContactSchema = z.object({
-  name: z.string('Enter a name').trim().min(3, 'Enter the full name').max(120),
-  designation: optionalText(120),
-  phone: pkPhoneSchema,
+  name: z
+    .string('Enter a name')
+    .trim()
+    .min(3, 'Enter the full name')
+    .max(120)
+    .refine((value) => value.split(/\s+/).length >= 2, 'Enter first and last name')
+    .regex(/^[\p{L}][\p{L}\s.'-]*$/u, 'Enter a name using letters only'),
+  designation: optionalText(120).refine(
+    (value) => value === null || /^[\p{L}][\p{L}\s.'-]*$/u.test(value),
+    'Enter a designation using letters only',
+  ),
+  phone: z
+    .string('Enter a phone number')
+    .transform((value) => {
+      let digits = value.replace(/\D/g, '');
+      if (digits.startsWith('0092')) digits = digits.slice(4);
+      else if (digits.startsWith('92') && digits.length > 10) digits = digits.slice(2);
+      else if (digits.startsWith('0')) digits = digits.slice(1);
+      return digits;
+    })
+    .pipe(
+      z.string().regex(/^3\d{9}$/, 'Enter an 11-digit Pakistani mobile number, e.g. 03001234567'),
+    )
+    .transform((national) => `+92${national}`),
   email: optionalEmail,
   isPrimary: z.boolean().default(false),
 });
@@ -321,13 +401,11 @@ const addressFields = {
     .trim()
     .min(5, 'Enter the address (building, street, area)')
     .max(300),
-  cityCode: z.string('Enter the city').trim().min(2, 'Enter the city name').max(100),
-  areaCode: z
-    .string()
-    .trim()
-    .max(100)
-    .nullish()
-    .transform((v) => v || null),
+  // H12: a master-data code, not free text. The domain layer asserts it is an
+  // active CITY (and that areaCode belongs to it) via assertCityArea.
+  cityCode: masterDataCodeSchema,
+  // Same as the applicant side: normalised so the AREA lookup matches master data.
+  areaCode: masterDataCodeSchema.nullish().transform((v) => v ?? null),
 };
 
 /** Head office pin + the branch the company registers with (nearest suggested). */
@@ -344,16 +422,21 @@ export const companySiteSchema = z.object({
 });
 export type CompanySiteInput = z.infer<typeof companySiteSchema>;
 
-export const companyPresignSchema = z.object({
-  typeCode: masterDataCodeSchema,
-  fileName: z.string().trim().min(1).max(200),
-  contentType: z.enum(DOCUMENT_MIME_TYPES, 'Upload a PDF, JPG or PNG file'),
-  sizeBytes: z.number().int().positive(),
-});
-
-export type CompanyPresignInput = z.infer<typeof companyPresignSchema>;
-
 // ─── Verification actions ──────────────────────────────────────────────
+
+/**
+ * M18: resubmitting after INFO_REQUESTED needs a note of at least this many
+ * characters OR proof something changed (an edited field). The schema alone
+ * cannot see the database, so the note stays optional here and the OR is
+ * enforced by the resubmit guard in `apps/web/src/domains/company/profile.ts`
+ * (resubmitMyCompany).
+ */
+export const RESUBMIT_NOTE_MIN_LENGTH = 10;
+
+/** A resubmit note counts only when it actually says something (M18). */
+export function isResubmitNoteSufficient(note: string | null | undefined): boolean {
+  return (note?.trim().length ?? 0) >= RESUBMIT_NOTE_MIN_LENGTH;
+}
 
 export const resubmitSchema = z.object({
   note: optionalText(2000),
@@ -369,17 +452,6 @@ export const assignVerifierSchema = z.object({
   verifierId: z.uuid('Choose a verifier'),
   reason,
 });
-
-export const documentReviewSchema = z
-  .object({
-    decision: z.enum(['ACCEPTED', 'REJECTED']),
-    note: optionalText(500),
-  })
-  .refine((v) => v.decision === 'ACCEPTED' || (v.note?.length ?? 0) >= 5, {
-    message: 'Say what is wrong, so the employer can fix it',
-    path: ['note'],
-  });
-export type DocumentReviewInput = z.infer<typeof documentReviewSchema>;
 
 export const requestInfoSchema = z.object({
   note: note('Say what the employer needs to send or fix (at least 10 characters)'),

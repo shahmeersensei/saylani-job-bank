@@ -1,26 +1,22 @@
 import 'server-only';
 import { missingApplicantDocumentRequirements, type PresignDocumentInput } from '@jobbank/shared';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { recordAudit, runCommand } from '@/domains/shared/audit';
 import {
-  ConflictError,
-  ForbiddenError,
-  NotFoundError,
-  ValidationError,
-} from '@/domains/shared/errors';
-import { enforceRateLimit } from '@/domains/shared/rate-limit';
-import { assertBranchAccess, assertPermission, type Actor } from '@/domains/shared/scope';
+  confirmDocumentUpload,
+  downloadDocument,
+  presignDocumentUpload,
+  receiveDocumentUpload,
+  viewDocumentLink,
+  type DocumentLink,
+  type DocumentTable,
+  type PresignedDocument,
+  type ReceivedUpload,
+} from '@/domains/shared/documents';
+import { ConflictError, ForbiddenError, NotFoundError } from '@/domains/shared/errors';
+import { assertCityAccess, assertPermission, type Actor } from '@/domains/shared/scope';
 import { db, type DbExecutor } from '@/lib/db';
-import {
-  assertUploadAllowed,
-  buildObjectKey,
-  headObject,
-  malwareScanner,
-  presignDownload,
-  presignUpload,
-  UploadRejectedError,
-  type PresignedUpload,
-} from '@/lib/s3/storage';
+import type { StoredObject } from '@/lib/s3/storage';
 import {
   a,
   applicantDocumentTypes,
@@ -40,8 +36,16 @@ import {
   type SignedIn,
 } from './repository';
 
-const MB = 1024 * 1024;
-const VIEW_LINK_SECONDS = 120;
+export type { DocumentLink, PresignedDocument };
+
+/** Document table columns the shared upload pipeline touches. */
+const applicantDocumentStore: DocumentTable = {
+  table: docs,
+  id: docs.id,
+  owner: docs.applicantId,
+  typeCode: docs.typeCode,
+  replacedAt: docs.replacedAt,
+};
 
 const isIdentityDocument = (typeCode: string) =>
   (IDENTITY_DOCUMENT_TYPES as readonly string[]).includes(typeCode);
@@ -59,14 +63,9 @@ function assertIdentityDocumentEditable(row: ApplicantRow, typeCode: string): vo
   }
 }
 
-export interface PresignedDocument {
-  documentId: string;
-  upload: PresignedUpload;
-}
-
 /**
  * Step 1 of an upload: checks the file against the document type's rules and returns a
- * presigned PUT. The file goes straight from the browser to storage, never through the app.
+ * same-origin upload route for it. The file goes through the app, never straight to storage.
  */
 export async function presignMyDocument(
   ctx: SignedIn,
@@ -74,61 +73,36 @@ export async function presignMyDocument(
 ): Promise<PresignedDocument> {
   assertPermission(ctx.actor, 'applicant:self');
   const row = await requireOwnApplicant(db, ctx.actor);
-  if (!row.branchId) {
-    throw new ConflictError('Set your home location and branch before uploading documents');
-  }
-  const type = (await listApplicantDocumentTypes()).find((t) => t.code === input.typeCode);
-  if (!type) throw new ValidationError([{ path: 'typeCode', message: 'Choose a document type' }]);
-  assertIdentityDocumentEditable(row, type.code);
-  try {
-    assertUploadAllowed(input.contentType, input.sizeBytes, {
-      contentTypes: type.meta.mimeTypes,
-      maxSizeBytes: type.meta.maxSizeMb * MB,
-    });
-  } catch (error) {
-    if (error instanceof UploadRejectedError) {
-      throw new ValidationError([{ path: 'file', message: error.message }]);
-    }
-    throw error;
-  }
-  await enforceRateLimit(
-    'applicant-upload',
-    row.id,
-    { limit: 30, windowSeconds: 3600 },
-    'Too many uploads. Please try again in an hour.',
-  );
-
-  const key = buildObjectKey({
-    branchId: row.branchId,
-    entity: 'applicant',
-    entityId: row.id,
-    contentType: input.contentType,
-  });
-  // Not audited: nothing is stored yet. The confirm step records the upload.
-  const documentId = await runCommand(
+  return presignDocumentUpload({
     ctx,
-    async ({ tx }) => {
-      const [doc] = await tx
-        .insert(docs)
-        .values({
-          applicantId: row.id,
-          typeCode: type.code,
-          storageKey: key,
-          fileName: input.fileName,
-          contentType: input.contentType,
-          sizeBytes: input.sizeBytes,
-        })
-        .returning({ id: docs.id });
-      return doc!.id;
-    },
-    { audited: false },
-  );
-  const upload = await presignUpload({
-    key,
-    contentType: input.contentType,
-    sizeBytes: input.sizeBytes,
+    store: applicantDocumentStore,
+    row,
+    input,
+    entity: 'applicant',
+    types: await listApplicantDocumentTypes(),
+    rateLimitName: 'applicant-upload',
+    branchError: 'Set your home location and branch before uploading documents',
+    assertEditableAfterType: (typeCode) => assertIdentityDocumentEditable(row, typeCode),
+    uploadUrl: (documentId) => `/api/v1/applicants/me/documents/${documentId}/upload`,
   });
-  return { documentId, upload };
+}
+
+/**
+ * Step 1½ (same-origin upload): store the bytes for a PENDING_UPLOAD row the
+ * applicant presigned. Same gates as confirm, so a locked identity document
+ * cannot gain a new file here either.
+ */
+export async function uploadMyDocument(
+  ctx: SignedIn,
+  documentId: string,
+  contentType: string | null,
+  body: Uint8Array,
+): Promise<ReceivedUpload> {
+  assertPermission(ctx.actor, 'applicant:self');
+  const row = await requireOwnApplicant(db, ctx.actor);
+  const doc = await ownDocument(db, row, documentId);
+  assertIdentityDocumentEditable(row, doc.typeCode);
+  return receiveDocumentUpload({ doc, contentType, body });
 }
 
 async function ownDocument(executor: DbExecutor, row: ApplicantRow, documentId: string) {
@@ -142,7 +116,10 @@ async function ownDocument(executor: DbExecutor, row: ApplicantRow, documentId: 
 
 /**
  * Step 2: the browser finished the PUT. Checks what actually landed in storage (never trust
- * the client), scans it, and makes it the current document of its type.
+ * the client), verifies the file's magic bytes match its declared type, scans it, and
+ * makes it the current document of its type. See `confirmDocumentUpload` in
+ * `@/domains/shared/documents` for the shared outcomes (mismatch → REJECTED here;
+ * 'skipped' scans block only in production).
  */
 export async function confirmMyDocument(
   ctx: SignedIn,
@@ -153,73 +130,32 @@ export async function confirmMyDocument(
   const doc = await ownDocument(db, row, documentId);
   if (doc.status !== 'PENDING_UPLOAD') return buildProfile(db, row);
   assertIdentityDocumentEditable(row, doc.typeCode);
-
-  const stored = await headObject(doc.storageKey);
-  if (!stored) throw new ConflictError('We did not receive the file. Please upload it again.');
-  if (stored.sizeBytes !== doc.sizeBytes || stored.contentType !== doc.contentType) {
-    throw new ConflictError('The uploaded file does not match. Please upload it again.');
-  }
-  const scan = await malwareScanner.scan(doc.storageKey);
   const type = (await applicantDocumentTypes()).find((t) => t.code === doc.typeCode);
-
-  await runCommand(ctx, async (cmd) => {
-    const { tx, audit } = cmd;
-    const fresh = await loadApplicant(tx, row.id, { forUpdate: true });
-    if (scan === 'infected') {
-      await tx
-        .update(docs)
-        .set({ status: 'REJECTED', scanResult: scan, reviewNote: 'The file failed a virus check' })
-        .where(eq(docs.id, doc.id));
-      audit({
-        action: 'applicant.document_infected',
-        entityType: 'applicant',
-        entityId: row.id,
-        branchId: fresh.branchId,
-        metadata: { documentId: doc.id, typeCode: doc.typeCode },
-      });
-      return;
-    }
-    const now = new Date();
-    const replaced = type?.meta.multiple
-      ? []
-      : await tx
-          .update(docs)
-          .set({ replacedAt: now })
-          .where(
-            and(
-              eq(docs.applicantId, row.id),
-              eq(docs.typeCode, doc.typeCode),
-              ne(docs.id, doc.id),
-              isNull(docs.replacedAt),
-            ),
-          )
-          .returning({ id: docs.id });
-    await tx
-      .update(docs)
-      .set({ status: 'UPLOADED', scanResult: scan, uploadedAt: now })
-      .where(eq(docs.id, doc.id));
-    // New CNIC images after a failed check go back to staff for a new check.
-    if (isIdentityDocument(doc.typeCode) && fresh.identityStatus === 'REJECTED') {
-      await tx.update(a).set({ identityStatus: 'UNVERIFIED' }).where(eq(a.id, row.id));
-    }
-    audit({
-      action: 'applicant.document_upload',
-      entityType: 'applicant',
-      entityId: row.id,
-      branchId: fresh.branchId,
-      metadata: {
-        documentId: doc.id,
-        typeCode: doc.typeCode,
-        sizeBytes: doc.sizeBytes,
-        scan,
-        replaced: replaced.map((r) => r.id),
-      },
-    });
-    await refreshProfileState(cmd, row.id);
+  await confirmDocumentUpload({
+    ctx,
+    store: applicantDocumentStore,
+    doc,
+    entityType: 'applicant',
+    entityId: row.id,
+    branchId: row.branchId,
+    ownerId: row.id,
+    multiple: type?.meta.multiple ?? false,
+    mismatch: {
+      status: 'REJECTED',
+      reviewNote: 'The file contents do not match its declared type',
+    },
+    infectedStatus: 'REJECTED',
+    loadOwner: (tx) => loadApplicant(tx, row.id, { forUpdate: true }),
+    onUploaded: async (cmd, owner) => {
+      // New CNIC images after a failed check go back to staff for a new check.
+      if (owner && isIdentityDocument(doc.typeCode) && owner.identityStatus === 'REJECTED') {
+        await cmd.tx.update(a).set({ identityStatus: 'UNVERIFIED' }).where(eq(a.id, row.id));
+      }
+    },
+    afterUpload: async (cmd) => {
+      await refreshProfileState(cmd, row.id);
+    },
   });
-  if (scan === 'infected') {
-    throw new ConflictError('This file failed a virus check and was not saved.');
-  }
   return buildProfile(db, await requireOwnApplicant(db, ctx.actor));
 }
 
@@ -271,29 +207,25 @@ export async function removeMyDocument(
   return buildProfile(db, await requireOwnApplicant(db, ctx.actor));
 }
 
-export interface DocumentLink {
-  url: string;
-  expiresAt: string;
-}
-
-async function viewLink(doc: typeof docs.$inferSelect): Promise<DocumentLink> {
-  if (!PRESENT_DOCUMENT_STATUSES.includes(doc.status)) {
-    throw new ConflictError('This upload was not completed');
-  }
-  return {
-    url: await presignDownload(doc.storageKey, { expiresInSeconds: VIEW_LINK_SECONDS }),
-    expiresAt: new Date(Date.now() + VIEW_LINK_SECONDS * 1000).toISOString(),
-  };
-}
-
 /** Short-lived link for the applicant to view their own upload. */
 export async function myDocumentLink(actor: Actor, documentId: string): Promise<DocumentLink> {
   assertPermission(actor, 'applicant:self');
   const row = await requireOwnApplicant(db, actor);
-  return viewLink(await ownDocument(db, row, documentId));
+  return viewDocumentLink(
+    await ownDocument(db, row, documentId),
+    PRESENT_DOCUMENT_STATUSES,
+    `/api/v1/applicants/me/documents/${documentId}/download`,
+  );
 }
 
-/** Staff viewing an applicant's document: scoped to their branch, and always audited. */
+/** The applicant downloading their own upload — same gates as the view link. */
+export async function downloadMyDocument(actor: Actor, documentId: string): Promise<StoredObject> {
+  assertPermission(actor, 'applicant:self');
+  const row = await requireOwnApplicant(db, actor);
+  return downloadDocument(await ownDocument(db, row, documentId), PRESENT_DOCUMENT_STATUSES);
+}
+
+/** Staff viewing an applicant's document: city-scoped like the profile read (audit 2026-11-11, M-23), and always audited. */
 export async function staffDocumentLink(
   ctx: SignedIn,
   applicantId: string,
@@ -301,9 +233,13 @@ export async function staffDocumentLink(
 ): Promise<DocumentLink> {
   assertPermission(ctx.actor, 'applicant:read');
   const row = await loadApplicant(db, applicantId);
-  assertBranchAccess(ctx.actor, row.branchId, { entityType: 'applicant', entityId: row.id });
+  await assertCityAccess(ctx.actor, row.branchId, { entityType: 'applicant', entityId: row.id });
   const doc = await ownDocument(db, row, documentId);
-  const link = await viewLink(doc);
+  const link = await viewDocumentLink(
+    doc,
+    PRESENT_DOCUMENT_STATUSES,
+    `/api/v1/applicants/${applicantId}/documents/${documentId}/download`,
+  );
   await recordAudit(ctx, {
     action: 'applicant.document_view',
     entityType: 'applicant',
@@ -312,4 +248,118 @@ export async function staffDocumentLink(
     metadata: { documentId: doc.id, typeCode: doc.typeCode },
   });
   return link;
+}
+
+/** Staff downloading an applicant's document — same gates as the view link. */
+export async function downloadStaffApplicantDocument(
+  ctx: SignedIn,
+  applicantId: string,
+  documentId: string,
+): Promise<StoredObject> {
+  assertPermission(ctx.actor, 'applicant:read');
+  const row = await loadApplicant(db, applicantId);
+  await assertCityAccess(ctx.actor, row.branchId, { entityType: 'applicant', entityId: row.id });
+  return downloadDocument(await ownDocument(db, row, documentId), PRESENT_DOCUMENT_STATUSES);
+}
+
+// ─── Staff photo capture (2026-11-13) ────────────────────────────────────
+// Live photo capture at registration runs before the applicant exists, so the
+// photo cannot go through the applicant's own upload path. Instead the form
+// holds the captured JPEG in memory, creates the applicant, then uploads it
+// here — the same presign → same-origin upload → confirm pipeline, with
+// the seeded PHOTO document type (Passport-size photo, JPEG/PNG, max 2 MB).
+// Only PHOTO is accepted on these endpoints: staff document uploads of any
+// other type stay on the applicant's own path.
+
+/** Staff registering an applicant: city-scoped like the profile read. */
+async function loadStaffApplicantForPhoto(
+  ctx: SignedIn,
+  applicantId: string,
+): Promise<ApplicantRow> {
+  assertPermission(ctx.actor, 'applicant:create');
+  const row = await loadApplicant(db, applicantId);
+  await assertCityAccess(ctx.actor, row.branchId, { entityType: 'applicant', entityId: row.id });
+  return row;
+}
+
+/** Step 1 (staff): presign a PHOTO upload for a just-registered applicant. */
+export async function presignStaffApplicantPhoto(
+  ctx: SignedIn,
+  applicantId: string,
+  input: PresignDocumentInput,
+): Promise<PresignedDocument> {
+  const row = await loadStaffApplicantForPhoto(ctx, applicantId);
+  if (!['PHOTO', 'CNIC_FRONT', 'CNIC_BACK'].includes(input.typeCode)) {
+    throw new ForbiddenError(
+      'Only passport photo or CNIC front/back documents can be uploaded here.',
+    );
+  }
+  return presignDocumentUpload({
+    ctx,
+    store: applicantDocumentStore,
+    row,
+    input,
+    entity: 'applicant',
+    types: (await listApplicantDocumentTypes()).filter((t) =>
+      ['PHOTO', 'CNIC_FRONT', 'CNIC_BACK'].includes(t.code),
+    ),
+    rateLimitName: 'applicant-upload',
+    branchError: 'Set your home location and branch before uploading documents',
+    uploadUrl: (documentId) => `/api/v1/applicants/${applicantId}/documents/${documentId}/upload`,
+  });
+}
+
+/** Step 1½ (staff): store the bytes for a presigned PHOTO upload. */
+export async function uploadStaffApplicantPhoto(
+  ctx: SignedIn,
+  applicantId: string,
+  documentId: string,
+  contentType: string | null,
+  body: Uint8Array,
+): Promise<ReceivedUpload> {
+  const row = await loadStaffApplicantForPhoto(ctx, applicantId);
+  const doc = await ownDocument(db, row, documentId);
+  if (!['PHOTO', 'CNIC_FRONT', 'CNIC_BACK'].includes(doc.typeCode)) {
+    throw new ForbiddenError(
+      'Only passport photo or CNIC front/back documents can be uploaded here.',
+    );
+  }
+  return receiveDocumentUpload({ doc, contentType, body });
+}
+
+/** Step 2 (staff): confirm a PHOTO upload for a just-registered applicant. */
+export async function confirmStaffApplicantPhoto(
+  ctx: SignedIn,
+  applicantId: string,
+  documentId: string,
+): Promise<ApplicantProfile> {
+  const row = await loadStaffApplicantForPhoto(ctx, applicantId);
+  const doc = await ownDocument(db, row, documentId);
+  if (!['PHOTO', 'CNIC_FRONT', 'CNIC_BACK'].includes(doc.typeCode)) {
+    throw new ForbiddenError(
+      'Only passport photo or CNIC front/back documents can be confirmed here.',
+    );
+  }
+  if (doc.status !== 'PENDING_UPLOAD') return buildProfile(db, row);
+  const type = (await applicantDocumentTypes()).find((t) => t.code === doc.typeCode);
+  await confirmDocumentUpload({
+    ctx,
+    store: applicantDocumentStore,
+    doc,
+    entityType: 'applicant',
+    entityId: row.id,
+    branchId: row.branchId,
+    ownerId: row.id,
+    multiple: type?.meta.multiple ?? false,
+    mismatch: {
+      status: 'REJECTED',
+      reviewNote: 'The file contents do not match its declared type',
+    },
+    infectedStatus: 'REJECTED',
+    loadOwner: (tx) => loadApplicant(tx, row.id, { forUpdate: true }),
+    afterUpload: async (cmd) => {
+      await refreshProfileState(cmd, row.id);
+    },
+  });
+  return buildProfile(db, await loadApplicant(db, row.id));
 }

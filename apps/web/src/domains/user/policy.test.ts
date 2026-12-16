@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeActor } from '@/test/factories';
-import { canGrantRole, canManageUser, canSeeUser } from './policy';
+import { canCreateSuperAdmin, canGrantRole, canManageUser, canSeeUser } from './policy';
 
 const KHI = 'branch-khi';
 const LHR = 'branch-lhr';
@@ -26,8 +26,31 @@ describe('canGrantRole', () => {
     expect(canGrantRole(branchAdmin, 'SUPER_ADMIN', null)).toMatch(/Only a Super Admin/);
   });
 
+  it('Super Admin and Branch Admin can grant Interviewer and Scheduler in a branch', () => {
+    expect(canGrantRole(superAdmin, 'INTERVIEWER_SCHEDULER', KHI)).toBe(true);
+    expect(canGrantRole(superAdmin, 'INTERVIEWER_SCHEDULER', null)).toMatch(/Choose the branch/);
+    expect(canGrantRole(branchAdmin, 'INTERVIEWER_SCHEDULER', KHI)).toBe(true);
+    expect(canGrantRole(branchAdmin, 'INTERVIEWER_SCHEDULER', LHR)).toMatch(/own branch/);
+  });
+
   it('staff cannot manage accounts at all', () => {
     expect(canGrantRole(staff, 'STAFF', KHI)).toMatch(/cannot manage/);
+  });
+});
+
+describe('canCreateSuperAdmin — strict policy: only an existing Super Admin', () => {
+  it('Super Admin may create another Super Admin', () => {
+    expect(canCreateSuperAdmin(superAdmin)).toBe(true);
+  });
+
+  it('Branch Admin, Staff and anyone without user:manage may not', () => {
+    expect(canCreateSuperAdmin(branchAdmin)).toMatch(/Only a Super Admin/);
+    expect(canCreateSuperAdmin(staff)).toMatch(/cannot manage/);
+  });
+
+  it('a user with no roles at all may not', () => {
+    const nobody = makeActor({ userId: 'no', roles: [] });
+    expect(canCreateSuperAdmin(nobody)).toMatch(/cannot manage/);
   });
 });
 

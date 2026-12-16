@@ -154,7 +154,11 @@ export function ExperienceStep({ profile, lists, bindSave }: StepProps) {
                   />
                 </FormField>
               )}
-              <FormField label="What did you do?" className="sm:col-span-2">
+              <FormField
+                label="What did you do?"
+                className="sm:col-span-2"
+                error={errors[`items.${i}.description`]}
+              >
                 <Textarea
                   rows={2}
                   value={row.description}

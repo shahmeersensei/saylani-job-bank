@@ -23,7 +23,6 @@ export function ProfileWizard({
   initialStep,
   lists,
   documentTypes,
-  maxRadiusM,
   onReturnToOverview,
   onProfileUpdate,
 }: {
@@ -31,7 +30,6 @@ export function ProfileWizard({
   initialStep: number;
   lists: ProfileLists;
   documentTypes: ApplicantDocumentType[];
-  maxRadiusM: number;
   onReturnToOverview?: () => void;
   onProfileUpdate?: (profile: ApplicantProfile) => void;
 }) {
@@ -149,7 +147,7 @@ export function ProfileWizard({
         {step.id === 'education' && <EducationStep {...stepProps} />}
         {step.id === 'experience' && <ExperienceStep {...stepProps} />}
         {step.id === 'skills' && <SkillsStep {...stepProps} />}
-        {step.id === 'preferences' && <PreferencesStep {...stepProps} maxRadiusM={maxRadiusM} />}
+        {step.id === 'preferences' && <PreferencesStep {...stepProps} />}
         {step.id === 'documents' && profile && (
           <DocumentsManager
             profile={profile}

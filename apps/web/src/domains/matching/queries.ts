@@ -1,6 +1,6 @@
 import 'server-only';
 import { schema } from '@jobbank/db';
-import { and, count, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { DbExecutor } from '@/lib/db';
 import { getRedis } from '@/lib/redis/client';
 
@@ -18,6 +18,9 @@ export async function enqueueJobMatch(
   jobId: string,
   trigger: MatchTrigger,
 ): Promise<void> {
+  // A stale PENDING row (worker down / retry backoff) must not swallow the
+  // new request: conflict-update it so the worker retries promptly instead
+  // of waiting out its backoff. Processed/failed rows get a fresh row.
   await executor
     .insert(mo)
     .values({
@@ -25,7 +28,17 @@ export async function enqueueJobMatch(
       dedupeKey: jobId,
       payload: { job_id: jobId, trigger },
     })
-    .onConflictDoNothing();
+    .onConflictDoUpdate({
+      target: [mo.eventType, mo.dedupeKey],
+      targetWhere: sql`${mo.status} = 'PENDING'`,
+      set: {
+        payload: { job_id: jobId, trigger },
+        status: 'PENDING',
+        attempts: 0,
+        nextAttemptAt: new Date(),
+        lastError: null,
+      },
+    });
 }
 
 export interface JobMatchFactorView {
@@ -33,6 +46,12 @@ export interface JobMatchFactorView {
   score: number;
   weight: number;
   reason: string;
+  /**
+   * Audit 2026-11-11 (L-10): false when the factor defaulted to full weight
+   * for lack of data ("neutral"). Old runs predate the flag — their detail
+   * has no has_data key, which reads as true (cannot be judged thin).
+   */
+  hasData: boolean;
 }
 
 export interface JobMatchView {
@@ -40,9 +59,6 @@ export interface JobMatchView {
   /** Applicant display name from the applicants table (null if deleted). */
   fullName: string | null;
   score: number | null;
-  distanceM: number | null;
-  /** Display distance rounded to one decimal (10 900 m → "10.9 km"). */
-  distanceKm: string | null;
   reviewStatus: string;
   /** REJECTION_REASON code + note behind a REJECTED decision. */
   reviewReasonCode: string | null;
@@ -52,6 +68,14 @@ export interface JobMatchView {
   refusalReasonCode: string | null;
   summary: string;
   factors: JobMatchFactorView[];
+  /**
+   * Audit 2026-11-11 (L-10): share of factors scored from real data
+   * (0–1), null when the run stored no factors. thinProfile is true when
+   * fewer than half the factors had real data — the score may still be high
+   * (missing data is neutral), but staff should treat it as weakly evidenced.
+   */
+  completeness: number | null;
+  thinProfile: boolean;
 }
 
 export interface MatchRunSummary {
@@ -63,17 +87,18 @@ export interface MatchRunSummary {
   candidateCount: number | null;
   eligibleCount: number | null;
   error: string | null;
+  createdAt: Date;
   startedAt: Date | null;
   completedAt: Date | null;
 }
 
 export interface MatchesPage {
   run: MatchRunSummary | null;
+  failedRun: MatchRunSummary | null;
   matches: JobMatchView[];
   total: number;
+  pendingAt: Date | null;
 }
-
-const formatKm = (meters: number) => `${(meters / 1000).toFixed(1)} km`;
 
 /** Short pages are immutable per run (run_id in the key), so a fresh run's new
  * run_id misses old entries automatically; TTL only sweeps leftovers. */
@@ -83,16 +108,34 @@ const shortlistCacheKey = (jobId: string, runId: string, page: number, pageSize:
   `mj:sl:v1:${jobId}:${runId}:${page}:${pageSize}`;
 
 function reviveDates(raw: MatchesPage): MatchesPage {
-  if (raw.run) {
+  for (const run of [raw.run, raw.failedRun]) {
+    if (!run) continue;
     // JSON round-trip turned Date fields into ISO strings.
-    if (raw.run.startedAt) raw.run.startedAt = new Date(raw.run.startedAt as unknown as string);
-    if (raw.run.completedAt)
-      raw.run.completedAt = new Date(raw.run.completedAt as unknown as string);
+    if (run.createdAt) run.createdAt = new Date(run.createdAt as unknown as string);
+    if (run.startedAt) run.startedAt = new Date(run.startedAt as unknown as string);
+    if (run.completedAt) run.completedAt = new Date(run.completedAt as unknown as string);
   }
+  if (raw.pendingAt) raw.pendingAt = new Date(raw.pendingAt as unknown as string);
   return raw;
 }
 
-/** Latest run's shortlist, score-sorted, with the factor breakdown per match. */
+function summarizeRun(runRow: typeof mr.$inferSelect): MatchRunSummary {
+  return {
+    id: runRow.id,
+    status: runRow.status,
+    triggerType: runRow.triggerType,
+    criteriaVersion: runRow.criteriaVersion,
+    scoringVersion: runRow.scoringVersion,
+    candidateCount: runRow.candidateCount,
+    eligibleCount: runRow.eligibleCount,
+    error: runRow.error,
+    createdAt: runRow.createdAt,
+    startedAt: runRow.startedAt,
+    completedAt: runRow.completedAt,
+  };
+}
+
+/** Latest successful shortlist, with the latest failure retained separately. */
 export async function getLatestJobMatches(
   executor: DbExecutor,
   jobId: string,
@@ -101,25 +144,61 @@ export async function getLatestJobMatches(
   const [runRow] = await executor
     .select()
     .from(mr)
-    .where(and(eq(mr.jobId, jobId), inArray(mr.status, ['COMPLETED', 'FAILED'])))
+    .where(eq(mr.jobId, jobId))
     .orderBy(desc(mr.createdAt))
     .limit(1);
-  if (!runRow) return { run: null, matches: [], total: 0 };
+  const [pendingEvent] = await executor
+    .select({ nextAttemptAt: mo.nextAttemptAt })
+    .from(mo)
+    .where(
+      and(
+        eq(mo.eventType, 'JOB_MATCH_REQUESTED'),
+        eq(mo.dedupeKey, jobId),
+        eq(mo.status, 'PENDING'),
+      ),
+    )
+    .orderBy(desc(mo.createdAt))
+    .limit(1);
+  const pendingAt =
+    pendingEvent && (!runRow || pendingEvent.nextAttemptAt > runRow.createdAt)
+      ? pendingEvent.nextAttemptAt
+      : null;
+  if (!runRow) return { run: null, failedRun: null, matches: [], total: 0, pendingAt };
+
+  const failedRunRow = runRow.status === 'FAILED' ? runRow : null;
+  let displayRunRow = runRow;
+  if (failedRunRow) {
+    const [completedRunRow] = await executor
+      .select()
+      .from(mr)
+      .where(and(eq(mr.jobId, jobId), eq(mr.status, 'COMPLETED')))
+      .orderBy(desc(mr.createdAt))
+      .limit(1);
+    if (completedRunRow) displayRunRow = completedRunRow;
+  }
 
   const redis = getRedis();
-  const cacheKey = shortlistCacheKey(jobId, runRow.id, opts.page, opts.pageSize);
-  if (redis) {
+  const cacheKey = shortlistCacheKey(jobId, displayRunRow.id, opts.page, opts.pageSize);
+  const cacheableRun = displayRunRow.status === 'COMPLETED' || displayRunRow.status === 'FAILED';
+  if (redis && cacheableRun) {
     try {
       const hit = await redis.get(cacheKey);
-      if (hit) return reviveDates(JSON.parse(hit) as MatchesPage);
+      if (hit) {
+        const page = reviveDates(JSON.parse(hit) as MatchesPage);
+        page.pendingAt = pendingAt;
+        page.failedRun = failedRunRow ? summarizeRun(failedRunRow) : null;
+        return page;
+      }
     } catch {
       // cache trouble must never break the shortlist view — fall through to DB
     }
   }
 
-  const page = await finishPage(executor, runRow, opts);
+  const page = await finishPage(executor, displayRunRow, opts);
+  page.pendingAt = pendingAt;
+  page.failedRun = failedRunRow ? summarizeRun(failedRunRow) : null;
 
-  if (redis) {
+  if (redis && cacheableRun) {
     try {
       await redis.set(cacheKey, JSON.stringify(page), 'EX', SHORTLIST_TTL_SECONDS);
     } catch {
@@ -162,40 +241,44 @@ async function finishPage(
     : [];
 
   return {
-    run: {
-      id: runRow.id,
-      status: runRow.status,
-      triggerType: runRow.triggerType,
-      criteriaVersion: runRow.criteriaVersion,
-      scoringVersion: runRow.scoringVersion,
-      candidateCount: runRow.candidateCount,
-      eligibleCount: runRow.eligibleCount,
-      error: runRow.error,
-      startedAt: runRow.startedAt,
-      completedAt: runRow.completedAt,
-    },
-    matches: rows.map(({ match: r, fullName }) => ({
-      applicantId: r.applicantId,
-      fullName,
-      score: r.score,
-      distanceM: r.distanceM,
-      distanceKm: r.distanceM != null ? formatKm(r.distanceM) : null,
-      reviewStatus: r.reviewStatus,
-      reviewReasonCode: r.reviewReasonCode,
-      reviewNote: r.reviewNote,
-      applicantResponse: r.applicantResponse,
-      refusalReasonCode: r.refusalReasonCode,
-      summary: r.summary,
-      factors: factors
+    run: summarizeRun(runRow),
+    matches: rows.map(({ match: r, fullName }) => {
+      const matchFactors = factors
         .filter((f) => f.jobMatchId === r.id)
         .map((f) => ({
           factor: f.factor,
           score: Number(f.score),
           weight: Number(f.weight),
           reason: f.reason,
-        })),
-    })),
+          // Old runs predate the flag: a missing key reads as "had data".
+          hasData: (f.detail as { has_data?: unknown } | null)?.has_data !== false,
+        }));
+      // Audit 2026-11-11 (L-10): completeness is the share of factors with
+      // real data; thin when fewer than half had any. No factors (old or
+      // empty runs) → null / false, never thin by default.
+      const completeness =
+        matchFactors.length > 0
+          ? Math.round((matchFactors.filter((f) => f.hasData).length / matchFactors.length) * 100) /
+            100
+          : null;
+      return {
+        applicantId: r.applicantId,
+        fullName,
+        score: r.score,
+        reviewStatus: r.reviewStatus,
+        reviewReasonCode: r.reviewReasonCode,
+        reviewNote: r.reviewNote,
+        applicantResponse: r.applicantResponse,
+        refusalReasonCode: r.refusalReasonCode,
+        summary: r.summary,
+        factors: matchFactors,
+        completeness,
+        thinProfile: completeness !== null && completeness < 0.5,
+      };
+    }),
     total,
+    failedRun: null,
+    pendingAt: null,
   };
 }
 

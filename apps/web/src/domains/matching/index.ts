@@ -13,9 +13,11 @@ export {
   getJobMatches,
   getMyPendingOffers,
   listMatchedJobs,
+  listMatchedJobsForStaff,
   listRejectionReasons,
   listRefusalReasons,
   requestJobMatchesRefresh,
+  requireReasonCode,
   respondToJobOffer,
   setJobMatchReviewStatus,
   MATCH_REVIEW_STATUSES,
@@ -27,4 +29,5 @@ export {
   type OfferResponse,
   type OfferResponseInput,
   type PendingOffer,
+  type StaffMatchedJob,
 } from './service';

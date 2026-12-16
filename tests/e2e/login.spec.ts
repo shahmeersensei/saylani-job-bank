@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-/** Shared dev credentials — see packages/db/src/seed/dev-data.ts. */
-const DEV_PASSWORD = 'JobBank-Dev-2026!';
+import { DEV_PASSWORD } from './dev-credentials';
 
 /** A PK mobile number in national format (never verified, so a random one is safe). */
 const randomPhone = () =>

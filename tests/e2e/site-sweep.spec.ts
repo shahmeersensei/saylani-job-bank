@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+import { DEV_PASSWORD } from './dev-credentials';
+
 /**
  * Whole-site sweep: every page in the app must render for the role that owns it, must not
  * answer 5xx, and must expose a top-level heading. Per-page content assertions live in the
@@ -7,8 +9,6 @@ import { expect, test } from '@playwright/test';
  *
  * It is also the defect catcher: a page that 500s or renders an empty shell shows up here.
  */
-
-const DEV_PASSWORD = 'JobBank-Dev-2026!';
 
 async function signIn(page: import('@playwright/test').Page, email: string) {
   await page.goto('/login');

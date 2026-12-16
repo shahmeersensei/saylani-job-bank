@@ -5,6 +5,14 @@
 
 const NATIONAL_MOBILE = /^3\d{9}$/;
 
+// No prefix allowlist any more (2026-12-02): any 3xx prefix is accepted
+// as long as the number is exactly 10 national digits starting with 3.
+// isSupportedPkMobile is kept as the name the input and server domains
+// already call — it now means "valid mobile shape", not "listed prefix".
+export function isSupportedPkMobile(e164: string): boolean {
+  return NATIONAL_MOBILE.test(toNationalMobileDigits(e164));
+}
+
 /** Extracts the 10-digit national mobile number from any common way people type it. */
 export function toNationalMobileDigits(input: string): string {
   let digits = input.replace(/\D/g, '');
@@ -30,4 +38,16 @@ export function formatPkMobileNational(digits: string): string {
 export function formatPkMobileDisplay(e164: string): string {
   const national = toNationalMobileDigits(e164);
   return national ? `+92 ${formatPkMobileNational(national)}` : e164;
+}
+
+/**
+ * M11 — mask a Pakistani mobile for employer display: "+923001234567" →
+ * "+92300***4567" (first 6 chars kept, middle masked, last 4 kept). The
+ * employer can still recognise the number but cannot call or message the
+ * candidate off-platform; contact runs through the in-app application chat
+ * (see placement/employer.ts sendMessage). Same shape as the log mask in
+ * lib/sms/mask.ts, kept here so display code does not import from sms.
+ */
+export function maskPkMobile(e164: string): string {
+  return e164.length > 8 ? `${e164.slice(0, 6)}***${e164.slice(-4)}` : '***';
 }

@@ -42,10 +42,21 @@ export async function profileLists(actor: Actor): Promise<ProfileLists> {
       .sort((a, b) => a.label.localeCompare(b.label)),
     languages: languages.map(option),
     cities: cities.map(option),
-    areas: areas.flatMap((area) => {
-      const cityCode = area.parentId ? cityCodeById.get(area.parentId) : undefined;
-      return cityCode ? [{ ...option(area), cityCode }] : [];
-    }),
+    areas: Array.from(
+      areas
+        .flatMap((area) => {
+          const cityCode = area.parentId ? cityCodeById.get(area.parentId) : undefined;
+          return cityCode ? [{ ...option(area), cityCode }] : [];
+        })
+        .reduce(
+          (unique, area) =>
+            unique.has(`${area.cityCode}:${area.label}`)
+              ? unique
+              : unique.set(`${area.cityCode}:${area.label}`, area),
+          new Map<string, SelectOption & { cityCode: string }>(),
+        )
+        .values(),
+    ),
     categories: categories.map(option),
   };
 }

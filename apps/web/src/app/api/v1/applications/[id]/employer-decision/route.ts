@@ -1,14 +1,18 @@
 import { z } from 'zod';
-import { recordEmployerDecision, recordEmployerDecisionSchema } from '@/domains/placement';
-import { apiHandler, created } from '@/domains/shared/http';
+import { decideReferredCandidate, employerDecisionSchema } from '@/domains/placement';
+import { apiHandler, ok } from '@/domains/shared/http';
 
 const params = z.object({ id: z.uuid() });
 
-/** POST /api/v1/applications/{id}/employer-decision — employer records HOLD/ACCEPTED/REJECTED. */
+/**
+ * POST /api/v1/applications/{id}/employer-decision — employer holds,
+ * extends an offer to (hire path), or rejects a candidate staff referred
+ * to their company.
+ */
 export const POST = apiHandler({
   permission: 'decision:employer',
   params,
-  body: recordEmployerDecisionSchema,
+  body: employerDecisionSchema,
   handler: async ({ ctx, actor, params: p, body }) =>
-    created(await recordEmployerDecision({ ...ctx, actor: actor! }, p.id, body)),
+    ok(await decideReferredCandidate({ ...ctx, actor: actor! }, p.id, body)),
 });

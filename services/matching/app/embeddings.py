@@ -37,6 +37,13 @@ log = logging.getLogger("matching.embeddings")
 _MODEL: Any = None
 
 
+async def _embeddings_table_available(conn: AsyncConnection) -> bool:
+    async with conn.cursor() as cur:
+        await cur.execute("SELECT to_regclass('embeddings')")
+        row = await cur.fetchone()
+    return row is not None and row[0] is not None
+
+
 def skill_entity_id(skill_code: str) -> uuid.UUID:
     """Deterministic uuid for a skill code (embeddings.entity_id is uuid)."""
     return uuid.uuid5(uuid.NAMESPACE_URL, f"jobbank:skill:{skill_code}")
@@ -87,6 +94,9 @@ class SkillSimilarity:
         """Fetch embeddings for the given skill codes (one query, tiny result)."""
         codes = sorted({c for c in skill_codes if c})
         if not codes:
+            return cls({})
+        if not await _embeddings_table_available(conn):
+            log.info("embeddings table is unavailable; using exact skill matching")
             return cls({})
         wanted = {str(skill_entity_id(c)): c for c in codes}
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -195,6 +205,10 @@ async def ensure_profile_fit(
     embed today (job edited, profile skills changed). Failure to load the
     model degrades to an unavailable factor — scoring never crashes on it.
     """
+    if not await _embeddings_table_available(conn):
+        log.info("embeddings table is unavailable; profile-fit scoring is neutral")
+        return ProfileFit(None, {})
+
     model = get_settings().embedding_model
     applicant_texts = {p.applicant_id: applicant_fit_text(p) for p in profiles}
     wanted: list[tuple[str, uuid.UUID, str]] = [("JOB", uuid.UUID(job_id), job_text)]

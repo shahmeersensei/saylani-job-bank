@@ -1,16 +1,13 @@
 /** Company registration, verification & management (M7). */
 import './events';
 
-export {
-  confirmMyCompanyDocument,
-  myCompanyDocumentLink,
-  presignMyCompanyDocument,
-  removeMyCompanyDocument,
-  staffCompanyDocumentLink,
-  type DocumentLink,
-  type PresignedCompanyDocument,
-} from './documents';
 export { companyMachine, READY, type CompanyMachineContext } from './machine';
+export {
+  companyOnboardingSchema,
+  companyViewSchema,
+  onboardedCompanySchema,
+  verifiedSignedCompanyResponseSchema,
+} from './output';
 export {
   addMySite,
   companyIdsForUsers,
@@ -25,15 +22,13 @@ export {
   updateMyCompany,
   updateMySite,
 } from './profile';
-export { companyDocumentTypes, requireOwnCompany } from './repository';
 export type {
   CompanyContactView,
-  CompanyDocumentType,
-  CompanyDocumentView,
   CompanyLocationView,
   CompanyView,
   VerificationSummary,
 } from './repository';
+export { requireOwnCompany } from './repository';
 export {
   companyEditability,
   conflictReason,
@@ -46,16 +41,24 @@ export {
   COMPANY_SORTABLE,
   companyFilters,
   correctCompanyDetails,
+  countCompaniesOnboardedByMonth,
   getCompanyDetail,
+  getCompanyLegalName,
+  getCompanyOnboarding,
   listCompanies,
+  markCompanyRegistrationVerifiedSigned,
   reinstateCompany,
-  staffRegisterCompany,
+  resubmitOnboardedCompany,
+  staffOnboardCompany,
   suspendCompany,
   transferCompany,
   type CompanyListItem,
+  type CompanyOnboarding,
+  type CompanyOnboardingNotes,
 } from './staff';
 export {
   claimCompany,
+  countVerificationsDoneByMonth,
   getCompanyForReview,
   listQueue,
   QUEUE_SORTABLE,
@@ -63,7 +66,6 @@ export {
   rejectCompany,
   releaseCompany,
   requestInfo,
-  reviewDocument,
   verifyCompany,
   type QueueItem,
 } from './verifier';

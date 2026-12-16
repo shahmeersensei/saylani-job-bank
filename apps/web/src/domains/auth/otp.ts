@@ -3,6 +3,9 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { schema } from '@jobbank/db';
 import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
+import { maskPhoneForLog } from '@/lib/sms/mask';
+import { SmsUnavailableError } from '@/domains/shared/errors';
+import { logger } from '@/lib/logger';
 import { getSmsSender } from '@/lib/sms/sms';
 import { getAuthSecret } from './secret';
 
@@ -24,24 +27,53 @@ export function generateOtpCode(): string {
 /** Creates a fresh challenge (older open ones are superseded) and texts the code. */
 export async function issueOtp(phoneNumber: string, ipAddress: string | null): Promise<void> {
   const code = generateOtpCode();
-  console.log(`Issuing OTP for ${phoneNumber}: ${code} (expires in ${OTP_TTL_SECONDS}s)`);
+  // Never log the code itself: server logs are not a safe channel for a live login code.
+  // Only the masked phone is logged, so log access can never sign in as the applicant.
+  console.info(`Issuing OTP for ${maskPhoneForLog(phoneNumber)} (expires in ${OTP_TTL_SECONDS}s)`);
+  let challengeId: string | undefined;
   await db.transaction(async (tx) => {
     await tx
       .update(t)
       .set({ consumedAt: sql`now()` })
       .where(and(eq(t.phoneNumber, phoneNumber), isNull(t.consumedAt)));
-    await tx.insert(t).values({
-      phoneNumber,
-      codeHash: hashOtp(phoneNumber, code),
-      maxAttempts: OTP_MAX_ATTEMPTS,
-      expiresAt: sql`now() + ${sql.raw(`interval '${OTP_TTL_SECONDS} seconds'`)}`,
-      ipAddress,
-    });
+    const [inserted] = await tx
+      .insert(t)
+      .values({
+        phoneNumber,
+        codeHash: hashOtp(phoneNumber, code),
+        maxAttempts: OTP_MAX_ATTEMPTS,
+        expiresAt: sql`now() + ${sql.raw(`interval '${OTP_TTL_SECONDS} seconds'`)}`,
+        ipAddress,
+      })
+      .returning({ id: t.id });
+    challengeId = inserted?.id;
   });
-  await getSmsSender().send(
-    phoneNumber,
-    `Your Saylani Job Bank code is ${code}. It expires in ${OTP_TTL_SECONDS / 60} minutes. Never share this code with anyone.`,
-  );
+  try {
+    await getSmsSender().send(
+      phoneNumber,
+      `Your Saylani Job Bank code is ${code}. It expires in ${OTP_TTL_SECONDS / 60} minutes. Never share this code with anyone.`,
+    );
+  } catch (error) {
+    // The text never went out, so the challenge must not survive it: an
+    // orphan row would sit open until it expires, and the next code request
+    // would supersede it anyway. Remove it, then say plainly that SMS is
+    // unavailable (503) instead of a generic 500 that invites blind retries
+    // — retries that burn the hourly rate-limit quota for a code that can
+    // never arrive. This does not add an SMS gateway; it only makes the
+    // missing one fail honestly. Log the underlying send error (masked phone
+    // only, never the code) so the VPS log still shows why SMS failed.
+    logger.error('SMS send failed; OTP challenge removed', {
+      phone: maskPhoneForLog(phoneNumber),
+      err: error,
+    });
+    if (challengeId) {
+      await db
+        .delete(t)
+        .where(eq(t.id, challengeId))
+        .catch(() => undefined);
+    }
+    throw new SmsUnavailableError();
+  }
 }
 
 export type OtpCheck = 'ok' | 'invalid' | 'expired' | 'locked';

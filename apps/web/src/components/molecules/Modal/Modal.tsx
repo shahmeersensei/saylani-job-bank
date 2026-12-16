@@ -25,7 +25,7 @@ export function Modal({
         <Dialog.Overlay className="bg-overlay fixed inset-0 z-60" />
         <Dialog.Content
           className={cn(
-            'border-border bg-surface shadow-popover fixed top-1/2 left-1/2 z-60 grid max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-1/2 gap-4 overflow-y-auto rounded-xl border p-5',
+            'border-border bg-surface shadow-popover fixed top-1/2 left-1/2 z-60 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-1/2 flex-col overflow-hidden rounded-xl border p-5',
             widths[size],
           )}
         >
@@ -46,7 +46,7 @@ export function Modal({
               </Button>
             </Dialog.Close>
           </div>
-          {children}
+          <div className="min-h-0 flex-1 overflow-y-auto pt-4">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

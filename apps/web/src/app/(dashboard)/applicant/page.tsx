@@ -21,11 +21,15 @@ import { requireRole } from '@/domains/auth';
 import { listMatchedJobs } from '@/domains/matching';
 import { listMyNotifications } from '@/domains/notifications';
 import { listMyApplications } from '@/domains/placement';
+import { formatDate, formatDateTime } from '@/lib/format/date';
 import { formatPkMobileDisplay } from '@/lib/format/phone';
 import { APPLICANT_STATUS_PILL, IDENTITY_PILL } from '../_components/applicants/labels';
 import { StatusToggle } from './_components/StatusToggle';
 
 export const metadata = { title: 'My Dashboard — Saylani Job Bank' };
+
+/** Live data on every load — dashboards are never statically cached. */
+export const dynamic = 'force-dynamic';
 
 const STEP_FOR: Record<ProfileSectionId, string> = {
   personal: 'personal',
@@ -37,6 +41,18 @@ const STEP_FOR: Record<ProfileSectionId, string> = {
   preferences: 'preferences',
   documents: 'documents',
 };
+
+/**
+ * Application statuses with no further action possible. The "Active
+ * Applications" tile counts everything except these — rejected, refused,
+ * hired and staff-rejected applications are outcomes, not live applications.
+ */
+const TERMINAL_APPLICATION_STATUSES: readonly string[] = [
+  'EMPLOYER_REJECTED',
+  'APPLICANT_REFUSED',
+  'HIRED',
+  'REJECTED',
+];
 
 export default async function ApplicantHomePage() {
   const { actor, user } = await requireRole('APPLICANT');
@@ -131,18 +147,16 @@ export default async function ApplicantHomePage() {
     (a) =>
       a.status === 'INTERVIEW_SCHEDULED' && a.interviewAt && new Date(a.interviewAt) > new Date(),
   );
+  const activeApplications = myApplications.filter(
+    (a) => !TERMINAL_APPLICATION_STATUSES.includes(a.status),
+  );
   const missingForActivation = completeness.sections.filter((s) =>
     completeness.activationMissing.includes(s.id),
   );
   const firstName = profile.personal.fullName.split(/\s+/)[0];
 
   const now = new Date();
-  const dateStr = now.toLocaleDateString('en-PK', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+  const dateStr = `${now.toLocaleDateString('en-PK', { weekday: 'short' })}, ${formatDate(now)}`;
 
   return (
     <div className="grid w-full gap-6">
@@ -183,16 +197,15 @@ export default async function ApplicantHomePage() {
           icon={UserRound}
           tone="green"
           sub="Fill all sections"
-          spark={[20, 35, 50, 60, 65, 70, 80, completeness.percent]}
         />
         <StatCard
-          label="Applications"
-          value={myApplications.length > 0 ? String(myApplications.length) : '—'}
+          label="Active Applications"
+          value={activeApplications.length > 0 ? String(activeApplications.length) : '—'}
           icon={Briefcase}
           tone="blue"
           sub={
             myApplications.length > 0
-              ? `${myApplications.filter((a) => a.status === 'SHORTLISTED').length} shortlisted`
+              ? `${myApplications.filter((a) => a.status === 'APPLIED').length} awaiting review · ${myApplications.length} total`
               : 'None yet'
           }
         />
@@ -234,10 +247,7 @@ export default async function ApplicantHomePage() {
             <p className="font-semibold">Interview scheduled: {app.jobTitle}</p>
             {app.interviewAt && (
               <p className="mt-0.5">
-                {new Date(app.interviewAt).toLocaleString('en-PK', {
-                  dateStyle: 'full',
-                  timeStyle: 'short',
-                })}
+                {formatDateTime(app.interviewAt)}
                 {app.interviewLocation ? ` · ${app.interviewLocation}` : ''}
               </p>
             )}
@@ -245,6 +255,32 @@ export default async function ApplicantHomePage() {
           </div>
         </div>
       ))}
+
+      {myApplications
+        .filter((a) => a.status === 'APPLIED')
+        .map((app) => (
+          <div
+            key={app.id}
+            className="flex items-start gap-3 rounded-2xl px-5 py-4 text-sm"
+            style={{
+              background: 'var(--primary-soft)',
+              color: 'var(--primary-soft-fg)',
+              border: '1px solid rgba(26,95,172,0.15)',
+            }}
+          >
+            <Briefcase className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Application received: {app.jobTitle}</p>
+              <p className="mt-0.5 opacity-80">
+                Job Bank staff will review your application. Track updates in{' '}
+                <NextLink href="/applicant/progress" className="font-medium underline">
+                  My Progress
+                </NextLink>
+                .
+              </p>
+            </div>
+          </div>
+        ))}
 
       {myApplications
         .filter((a) => a.status === 'SHORTLISTED')
@@ -269,7 +305,7 @@ export default async function ApplicantHomePage() {
         ))}
 
       {/* ── Status alerts ────────────────────────────────────── */}
-      {profile.status === 'DRAFT' && missingForActivation.length > 0 && (
+      {missingForActivation.length > 0 && (
         <section
           aria-label="Profile incomplete"
           className="grid gap-3 rounded-2xl px-5 py-4 text-sm"
@@ -279,8 +315,8 @@ export default async function ApplicantHomePage() {
             border: '1px solid rgba(180,83,9,0.15)',
           }}
         >
-          <p className="font-semibold">Your profile is not live yet.</p>
-          <p>Complete these sections to start getting matched with jobs:</p>
+          <p className="font-semibold">Your profile is incomplete.</p>
+          <p>Complete these sections to finish setting up your profile:</p>
           <ul className="grid list-disc gap-1 pl-4">
             {missingForActivation.map((s) => (
               <li key={s.id}>

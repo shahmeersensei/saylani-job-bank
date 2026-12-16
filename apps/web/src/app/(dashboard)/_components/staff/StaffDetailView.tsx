@@ -1,18 +1,19 @@
 'use client';
 
 import { BRANCH_SCOPED_ROLES, ROLE_LABELS, type Role } from '@jobbank/shared';
-import { MailPlus, ShieldOff, Trash2, UserCheck, UserMinus, UserX } from 'lucide-react';
+import { Link2Off, MailPlus, ShieldOff, Trash2, UserCheck, UserMinus, UserX } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { Badge, Button, Input, Select } from '@/components/atoms';
 import { ConfirmDialog, FormField, KeyValue, toast } from '@/components/molecules';
 import type { StaffDetail } from '@/domains/user';
-import { ApiClientError, apiFetch } from '@/lib/api/client';
+import { apiFetch, ApiClientError, friendlyApiError } from '@/lib/api/client';
 import { formatDateTime } from '@/lib/format/date';
 import type { BranchOption } from './InviteStaffDialog';
+import { fieldControlId } from '../FormErrorSummary';
+import { toFieldErrors, type FieldErrors } from '../applicants/form';
 
-const message = (err: unknown) =>
-  err instanceof ApiClientError ? err.message : 'Something went wrong';
+const message = (err: unknown) => friendlyApiError(err);
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -35,11 +36,17 @@ export function StaffDetailView({
   const router = useRouter();
   const [profile, setProfile] = useState({ name: staff.name, title: staff.title ?? '' });
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profileErrors, setProfileErrors] = useState<FieldErrors>({});
   const [newRole, setNewRole] = useState<{ role: Role | ''; branchId: string }>({
     role: '',
     branchId: '',
   });
   const [addingRole, setAddingRole] = useState(false);
+  const [roleErrors, setRoleErrors] = useState<FieldErrors>({});
+  /** Set when a resent invitation's email could not be sent: the admin
+   * copies this link to the person by hand instead. */
+  const [resentLink, setResentLink] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   const manage = staff.can.manage;
   const roleNeedsBranch = newRole.role !== '' && BRANCH_SCOPED_ROLES.includes(newRole.role);
 
@@ -47,6 +54,7 @@ export function StaffDetailView({
 
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
+    setProfileErrors({});
     setSavingProfile(true);
     try {
       await apiFetch(`/api/v1/users/${staff.id}`, {
@@ -56,7 +64,11 @@ export function StaffDetailView({
       toast.success('Profile saved');
       refresh();
     } catch (err) {
-      toast.error(message(err));
+      if (err instanceof ApiClientError && err.issues.length) {
+        setProfileErrors(toFieldErrors(err.issues));
+      } else {
+        toast.error(message(err));
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -65,6 +77,7 @@ export function StaffDetailView({
   const addRole = async (event: FormEvent) => {
     event.preventDefault();
     if (!newRole.role) return;
+    setRoleErrors({});
     setAddingRole(true);
     try {
       await apiFetch(`/api/v1/users/${staff.id}/roles`, {
@@ -75,7 +88,11 @@ export function StaffDetailView({
       setNewRole({ role: '', branchId: '' });
       refresh();
     } catch (err) {
-      toast.error(message(err));
+      if (err instanceof ApiClientError && err.issues.length) {
+        setRoleErrors(toFieldErrors(err.issues));
+      } else {
+        toast.error(message(err));
+      }
     } finally {
       setAddingRole(false);
     }
@@ -119,12 +136,24 @@ export function StaffDetailView({
                 leftIcon={<MailPlus />}
                 onClick={async () => {
                   try {
-                    const { data } = await apiFetch<{ emailSent: boolean }>(
-                      `/api/v1/users/${staff.id}/invitation`,
-                      { method: 'POST' },
-                    );
-                    if (data.emailSent) toast.success('A new invitation was sent');
-                    else toast.warning('Could not send the email. Try again shortly.');
+                    const { data } = await apiFetch<{
+                      emailSent: boolean;
+                      inviteLink: string;
+                    }>(`/api/v1/users/${staff.id}/invitation`, {
+                      method: 'POST',
+                      // Audit 2026-11-11 (L-29): the route requires an
+                      // Idempotency-Key.
+                      idempotencyKey: crypto.randomUUID(),
+                    });
+                    if (data.emailSent) {
+                      toast.success('A new invitation was sent');
+                      setResentLink(null);
+                    } else {
+                      toast.warning(
+                        'Could not send the email. Copy the link below and send it by hand.',
+                      );
+                      setResentLink(data.inviteLink);
+                    }
                     refresh();
                   } catch (err) {
                     toast.error(message(err));
@@ -133,6 +162,29 @@ export function StaffDetailView({
               >
                 Resend invitation
               </Button>
+            )}
+            {staff.status === 'INVITED' && (
+              <ConfirmDialog
+                title={`Revoke ${staff.name}'s invitation?`}
+                description="The invitation link stops working immediately. You can send a fresh invitation afterwards."
+                tone="danger"
+                confirmLabel="Revoke invitation"
+                onConfirm={async () => {
+                  const { data } = await apiFetch<{ revoked: boolean }>(
+                    `/api/v1/users/${staff.id}/invitation/revoke`,
+                    { method: 'POST' },
+                  );
+                  if (data.revoked) toast.success('Invitation revoked');
+                  else toast.warning('No pending invitation found');
+                  setResentLink(null);
+                  refresh();
+                }}
+                trigger={
+                  <Button variant="secondary" leftIcon={<Link2Off />}>
+                    Revoke invitation
+                  </Button>
+                }
+              />
             )}
             {staff.status !== 'INVITED' && (
               <ConfirmDialog
@@ -174,14 +226,15 @@ export function StaffDetailView({
             {staff.twoFactorEnabled && (
               <ConfirmDialog
                 title="Reset two-factor authentication?"
-                description="Use this when someone lost their phone. They are signed out, and must set up an authenticator app again at their next sign-in."
+                description="Use this when someone lost their phone. They are signed out, and must set up an authenticator app again at their next sign-in. Your own password is required — a stolen session alone cannot remove someone's authenticator."
                 tone="danger"
                 confirmLabel="Reset two-factor"
                 requireReason={{ label: 'Reason', minLength: 5 }}
-                onConfirm={async (reason) => {
+                requirePassword={{ label: 'Your password' }}
+                onConfirm={async (reason, password) => {
                   await apiFetch(`/api/v1/users/${staff.id}/two-factor/reset`, {
                     method: 'POST',
-                    body: { reason },
+                    body: { reason, password },
                   });
                   toast.success('Two-factor reset');
                   refresh();
@@ -217,6 +270,26 @@ export function StaffDetailView({
                 </Button>
               }
             />
+          </div>
+        )}
+        {resentLink && (
+          <div className="bg-warning-soft text-warning-soft-fg grid gap-2 rounded-lg px-3 py-2 text-sm">
+            <p>
+              Email could not be sent. Copy this link and send it by hand — it expires in 7 days and
+              can be used once.
+            </p>
+            <div className="flex gap-2">
+              <Input value={resentLink} readOnly onFocus={(e) => e.target.select()} />
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(resentLink);
+                  setCopiedLink(true);
+                }}
+              >
+                {copiedLink ? 'Copied' : 'Copy link'}
+              </Button>
+            </div>
           </div>
         )}
       </Card>
@@ -279,7 +352,7 @@ export function StaffDetailView({
             className="border-border grid gap-3 border-t pt-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
             onSubmit={addRole}
           >
-            <FormField label="Add role">
+            <FormField label="Add role" id={fieldControlId('role')} error={roleErrors.role}>
               <Select
                 value={newRole.role}
                 placeholder="Choose a role"
@@ -291,7 +364,7 @@ export function StaffDetailView({
               />
             </FormField>
             {roleNeedsBranch ? (
-              <FormField label="Branch">
+              <FormField label="Branch" id={fieldControlId('branchId')} error={roleErrors.branchId}>
                 <Select
                   value={newRole.branchId}
                   placeholder="Choose a branch"
@@ -317,13 +390,18 @@ export function StaffDetailView({
       {manage && (
         <Card title="Profile">
           <form className="grid gap-4 sm:grid-cols-2" onSubmit={saveProfile}>
-            <FormField label="Full name" required>
+            <FormField
+              label="Full name"
+              required
+              id={fieldControlId('name')}
+              error={profileErrors.name}
+            >
               <Input
                 value={profile.name}
                 onChange={(e) => setProfile((p) => ({ ...p, name: e.target.value }))}
               />
             </FormField>
-            <FormField label="Job title">
+            <FormField label="Job title" id={fieldControlId('title')} error={profileErrors.title}>
               <Input
                 value={profile.title}
                 onChange={(e) => setProfile((p) => ({ ...p, title: e.target.value }))}

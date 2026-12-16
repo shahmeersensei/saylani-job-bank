@@ -31,7 +31,7 @@ export function FormField({
 
   return (
     <FieldContext.Provider value={context}>
-      <div className={cn('grid gap-1.5', className)}>
+      <div className={cn('grid min-w-0 gap-1.5', className)}>
         <Label htmlFor={controlId} required={required} className={cn(hideLabel && 'sr-only')}>
           {label}
         </Label>

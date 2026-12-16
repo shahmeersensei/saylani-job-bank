@@ -46,6 +46,57 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith('too short — applicant moved city');
   });
 
+  it('requires a password and passes it on when requirePassword is set', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        title="Reset two-factor authentication?"
+        tone="danger"
+        confirmLabel="Reset two-factor"
+        requireReason={{ label: 'Reason', minLength: 5 }}
+        requirePassword={{ label: 'Your password' }}
+        onConfirm={onConfirm}
+        trigger={<Button>Open</Button>}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    const confirm = screen.getByRole('button', { name: 'Reset two-factor' });
+    expect(confirm).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText(/Reason/), 'Lost phone');
+    expect(confirm).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Your password/), 'correct horse battery');
+    expect(confirm).toBeEnabled();
+
+    await userEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith('Lost phone', 'correct horse battery');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+  });
+
+  it('caps the reason at 500 characters', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        title="Delete account?"
+        tone="danger"
+        confirmLabel="Delete account"
+        requireReason={{ label: 'Reason', minLength: 5 }}
+        onConfirm={onConfirm}
+        trigger={<Button>Open</Button>}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    const reason = screen.getByLabelText(/Reason/);
+    await userEvent.type(reason, 'x'.repeat(600));
+    expect(reason).toHaveValue('x'.repeat(500));
+    expect(screen.getByText('500 / 500')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete account' }));
+    expect(onConfirm).toHaveBeenCalledWith('x'.repeat(500));
+    // Typing 600 chars one keystroke at a time is slow under parallel load;
+    // the native maxLength cap is what this test proves, not typing speed.
+  }, 20000);
+
   it('stays open and shows the error when onConfirm fails', async () => {
     render(
       <ConfirmDialog

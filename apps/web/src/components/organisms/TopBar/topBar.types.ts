@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { Role } from '@jobbank/shared';
 
 export interface BranchOption {
   id: string;
@@ -29,5 +30,7 @@ export interface TopBarProps {
   actions?: ReactNode;
   /** Path for the bell's "View all" link; defaults to /notifications. */
   notificationsHref?: string;
+  /** Signed-in role — used to deep-link notifications. */
+  role?: Role | null;
   className?: string;
 }

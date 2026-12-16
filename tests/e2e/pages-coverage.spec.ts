@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+import { DEV_PASSWORD } from './dev-credentials';
+
 /**
  * Coverage for the pages no other spec reaches: the applicant area, every detail (`[id]`)
  * route, and the remaining super-admin screens.
@@ -9,7 +11,6 @@ import { expect, test } from '@playwright/test';
  * is what a broken query/param binding violates.
  */
 
-const DEV_PASSWORD = 'JobBank-Dev-2026!';
 const MISSING_UUID = '00000000-0000-0000-0000-000000000000';
 
 async function signIn(page: import('@playwright/test').Page, email: string) {

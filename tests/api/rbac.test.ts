@@ -1,7 +1,16 @@
 import { describe, expect, it } from '@jest/globals';
 import { GET as branches } from '@/app/api/v1/branches/route';
 import { POST as login } from '@/app/api/v1/auth/login/route';
-import { DEV_PASSWORD, bodyOf, call, clearRateLimits, errorOf, signIn } from './helpers';
+import {
+  bodyOf,
+  call,
+  clearRateLimits,
+  errorOf,
+  getDevPassword,
+  Jar,
+  resetTwoFactor,
+  signIn,
+} from './helpers';
 
 describe('RBAC on GET /api/v1/branches', () => {
   it('rejects anonymous callers with 401', async () => {
@@ -19,13 +28,20 @@ describe('RBAC on GET /api/v1/branches', () => {
   });
 
   it('blocks a Super Admin who has not enrolled 2FA yet', async () => {
-    const { jar } = await signIn('superadmin@jobbank.local');
-    const response = await call(branches, '/api/v1/branches', { jar });
-    expect(response.status).toBe(403);
-    const error = await errorOf(response);
-    expect(error.code).toBe('FORBIDDEN');
-    expect(error.details?.reason).toBe('TWO_FACTOR_SETUP_REQUIRED');
-    expect(error.message).toContain('two-factor');
+    const email = 'superadmin@jobbank.local';
+    await resetTwoFactor(email);
+    await clearRateLimits(['login-email', email], ['login-ip', 'untrusted']);
+    const loginResponse = await call(login, '/api/v1/auth/login', {
+      method: 'POST',
+      body: { email, password: getDevPassword() },
+    });
+    expect(loginResponse.status).toBe(200);
+    const loginBody = await bodyOf<{ data?: { kind?: string } }>(loginResponse);
+    expect(loginBody.data?.kind).toBe('two_factor_setup_required');
+
+    const response = await call(branches, '/api/v1/branches', { jar: new Jar() });
+    expect(response.status).toBe(401);
+    expect((await errorOf(response)).code).toBe('UNAUTHENTICATED');
   });
 
   it('refuses an EMPLOYER (no branch:read permission)', async () => {
@@ -41,7 +57,7 @@ describe('RBAC on GET /api/v1/branches', () => {
 describe('blocked account', () => {
   it('reveals the disabled state only after the right password', async () => {
     const email = 'disabled.staff@jobbank.local';
-    await clearRateLimits(['login-email', email]);
+    await clearRateLimits(['login-email', email], ['login-ip', 'untrusted']);
     const wrong = await call(login, '/api/v1/auth/login', {
       method: 'POST',
       body: { email, password: 'definitely-wrong' },
@@ -49,10 +65,10 @@ describe('blocked account', () => {
     expect(wrong.status).toBe(401);
     expect((await errorOf(wrong)).message).toBe('Incorrect email or password');
 
-    await clearRateLimits(['login-email', email]);
+    await clearRateLimits(['login-email', email], ['login-ip', 'untrusted']);
     const right = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email, password: DEV_PASSWORD },
+      body: { email, password: getDevPassword() },
     });
     expect(right.status).toBe(403);
     const error = await errorOf(right);

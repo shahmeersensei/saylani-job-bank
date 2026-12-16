@@ -1,4 +1,5 @@
 import { config } from 'dotenv';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Redis from 'ioredis';
@@ -6,8 +7,6 @@ import Redis from 'ioredis';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000';
-/** Mirrors `packages/db/src/seed/dev-data.ts` — the seeded development password. */
-const DEV_PASSWORD = 'JobBank-Dev-2026!';
 
 /** Public pages that must be compiled before the first assertion on them. */
 const PUBLIC_ROUTES = ['/', '/login', '/register', '/forbidden'];
@@ -54,7 +53,7 @@ async function clearRateLimits(): Promise<void> {
         cleared += keys.length;
       }
     } while (cursor !== '0');
-    console.log(`[global-setup] cleared ${cleared} rate-limit counter(s)`);
+    console.info(`[global-setup] cleared ${cleared} rate-limit counter(s)`);
   } catch (error) {
     // Never fail the run because cleanup could not talk to Redis.
     console.warn(`[global-setup] could not clear rate limits: ${String(error)}`);
@@ -75,6 +74,21 @@ async function waitForServer(timeoutMs = 120_000): Promise<boolean> {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
   return false;
+}
+
+/** Dev staff password from the local, gitignored creds.txt at the repo root. */
+function getDevPassword(): string {
+  const text = readFileSync(path.resolve(here, '../../creds.txt'), 'utf8');
+  for (const line of text.split(/\r?\n/)) {
+    if (line.includes('staff.khi@jobbank.local')) {
+      const password = line.match(/\/\s*(\S+)/)?.[1];
+      if (password && password.length >= 10) return password;
+    }
+  }
+  throw new Error(
+    'creds.txt: no staff.khi@jobbank.local password line found. Copy ' +
+      'creds.example.txt to creds.txt at the repo root (local dev only).',
+  );
 }
 
 async function warmRoutes(): Promise<void> {
@@ -105,7 +119,7 @@ async function warmRoutes(): Promise<void> {
     const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'staff.khi@jobbank.local', password: DEV_PASSWORD }),
+      body: JSON.stringify({ email: 'staff.khi@jobbank.local', password: getDevPassword() }),
     });
     const setCookie = response.headers.getSetCookie?.() ?? [];
     cookie = setCookie.map((entry) => entry.split(';')[0]).join('; ') || undefined;
@@ -116,5 +130,5 @@ async function warmRoutes(): Promise<void> {
 
   for (const route of PROTECTED_ROUTES) await get(route, cookie);
 
-  console.log(`[global-setup] warmed ${warmed.size} route(s)`);
+  console.info(`[global-setup] warmed ${warmed.size} route(s)`);
 }

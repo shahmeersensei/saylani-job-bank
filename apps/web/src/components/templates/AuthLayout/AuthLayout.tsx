@@ -171,28 +171,9 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
               <span style={{ color: '#2ebd6a' }}>closer to home.</span>
             </p>
             <p className="mt-3 text-sm leading-relaxed" style={{ color: 'rgba(255,255,255,0.55)' }}>
-              Register once. Get matched with verified employers near you.
-              <br />
-              Attend interviews through your nearest Saylani branch.
+              Use your account to explore job openings, manage applications, or continue your work
+              with Saylani Job Bank.
             </p>
-          </div>
-
-          {/* Trust indicators */}
-          <div className="flex gap-6">
-            {[
-              { value: '10K+', label: 'Job Seekers' },
-              { value: '500+', label: 'Employers' },
-              { value: '40+', label: 'Branches' },
-            ].map(({ value, label }) => (
-              <div key={label} className="text-center">
-                <p className="text-xl font-extrabold" style={{ color: '#2ebd6a' }}>
-                  {value}
-                </p>
-                <p className="text-xs" style={{ color: 'rgba(255,255,255,0.5)' }}>
-                  {label}
-                </p>
-              </div>
-            ))}
           </div>
         </div>
       </aside>

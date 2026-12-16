@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { acceptInvitation } from '@/domains/auth';
 import { apiHandler } from '@/domains/shared/http';
 
-/** POST /api/v1/auth/invitations/accept — set a password, activate the account, sign in. */
+/** POST /api/v1/auth/invitations/accept — set a password and activate the invited account. */
 export const POST = apiHandler({
   auth: 'public',
   allowTwoFactorPending: true,

@@ -1,6 +1,6 @@
 'use client';
 
-import { ChatPanel } from '@/app/(dashboard)/employer/referrals/_components/ChatPanel';
+import { ChatPanel } from '@/app/(dashboard)/_components/chat/ChatPanel';
 import type { MessageView } from '@/domains/placement';
 
 interface Props {

@@ -2,7 +2,7 @@
 
 import {
   JOB_TYPE_LABELS,
-  JOB_TYPES,
+  APPLICANT_JOB_TYPES,
   preferencesSchema,
   SHIFT_LABELS,
   SHIFTS,
@@ -10,8 +10,8 @@ import {
   type Shift,
 } from '@jobbank/shared';
 import { useState } from 'react';
-import { Checkbox, Input, Select } from '@/components/atoms';
-import { FormField } from '@/components/molecules';
+import { Checkbox, Input } from '@/components/atoms';
+import { DateTimePicker, FormField } from '@/components/molecules';
 import type { ApplicantProfile } from '@/domains/applicant';
 import { ApiClientError, apiFetch } from '@/lib/api/client';
 import {
@@ -21,8 +21,6 @@ import {
   type FieldErrors,
 } from '../../_components/applicants/form';
 import { numberOrNull, useStepSave, type StepProps } from './step';
-
-const RADIUS_CHOICES_KM = [2, 3, 5, 8, 10];
 
 function toggle<T>(list: T[], value: T, on: boolean): T[] {
   return on ? [...new Set([...list, value])] : list.filter((v) => v !== value);
@@ -65,18 +63,17 @@ function CheckboxGroup<T extends string>({
   );
 }
 
-export function PreferencesStep({
-  profile,
-  lists,
-  bindSave,
-  maxRadiusM,
-}: StepProps & { maxRadiusM: number }) {
+export function PreferencesStep({ profile, lists, bindSave }: StepProps) {
   const p = profile?.preferences;
   const [categories, setCategories] = useState<string[]>(p?.categoryCodes ?? []);
   const [shifts, setShifts] = useState<Shift[]>(p?.shifts ?? []);
-  const [jobTypes, setJobTypes] = useState<JobType[]>(p?.jobTypes ?? []);
+  const [jobTypes, setJobTypes] = useState<JobType[]>(
+    p?.jobTypes.filter((jobType) => jobType !== 'ROTATING') ?? [],
+  );
+  const [shiftHours, setShiftHours] = useState<
+    Partial<Record<Shift, { startTime: string; endTime: string }>>
+  >(p?.shiftHours ?? {});
   const [minSalary, setMinSalary] = useState(p?.minSalaryPkr?.toString() ?? '');
-  const [radius, setRadius] = useState(p?.willingRadiusM?.toString() ?? '');
   const [availableFrom, setAvailableFrom] = useState(p?.availableFrom ?? '');
   const [errors, setErrors] = useState<FieldErrors>({});
   const [alert, setAlert] = useState<string | null>(null);
@@ -87,8 +84,13 @@ export function PreferencesStep({
       categoryCodes: categories,
       shifts,
       jobTypes,
+      shiftHours: Object.fromEntries(
+        shifts.flatMap((shift) => {
+          const hours = shiftHours[shift];
+          return hours && (hours.startTime || hours.endTime) ? [[shift, hours]] : [];
+        }),
+      ),
       minSalaryPkr: numberOrNull(minSalary),
-      willingRadiusM: numberOrNull(radius),
       availableFrom: availableFrom || null,
     });
     if (!parsed.success) {
@@ -109,11 +111,6 @@ export function PreferencesStep({
       return null;
     }
   });
-
-  const radiusOptions = RADIUS_CHOICES_KM.filter((km) => km * 1000 <= maxRadiusM).map((km) => ({
-    value: String(km * 1000),
-    label: `Up to ${km} km`,
-  }));
 
   return (
     <div className="grid gap-6">
@@ -145,21 +142,11 @@ export function PreferencesStep({
             onChange={(e) => setMinSalary(e.target.value)}
           />
         </FormField>
-        <FormField label="How far can you travel?" error={errors.willingRadiusM}>
-          <Select
-            value={radius}
-            onChange={(e) => setRadius(e.target.value)}
-            options={[
-              { value: '', label: `As far as allowed (${maxRadiusM / 1000} km)` },
-              ...radiusOptions,
-            ]}
-          />
-        </FormField>
         <FormField label="Available from" error={errors.availableFrom} hint="Leave empty if now.">
-          <Input
-            type="date"
+          <DateTimePicker
+            mode="date"
             value={availableFrom}
-            onChange={(e) => setAvailableFrom(e.target.value)}
+            onChange={(iso) => setAvailableFrom(iso)}
           />
         </FormField>
       </div>
@@ -167,12 +154,67 @@ export function PreferencesStep({
         legend="Shifts you can work"
         options={SHIFTS.map((s) => ({ value: s, label: SHIFT_LABELS[s] }))}
         value={shifts}
-        onChange={setShifts}
+        onChange={(nextShifts) => {
+          setShifts(nextShifts);
+          setShiftHours((current) => {
+            const next: typeof current = {};
+            for (const shift of SHIFTS) {
+              if (nextShifts.includes(shift) && current[shift]) next[shift] = current[shift];
+            }
+            return next;
+          });
+        }}
       />
+      {shifts.map((shift) => {
+        const hours = shiftHours[shift] ?? { startTime: '', endTime: '' };
+        return (
+          <fieldset key={shift} className="border-border grid gap-3 rounded-lg border p-3">
+            <legend className="text-fg px-1 text-sm font-medium">
+              {SHIFT_LABELS[shift]} shift hours
+            </legend>
+            <FormField
+              label={`${SHIFT_LABELS[shift]} start time`}
+              error={errors[`shiftHours.${shift}.startTime`]}
+            >
+              <Input
+                type="time"
+                value={hours.startTime}
+                onChange={(event) =>
+                  setShiftHours((current) => ({
+                    ...current,
+                    [shift]: {
+                      ...(current[shift] ?? { startTime: '', endTime: '' }),
+                      startTime: event.target.value,
+                    },
+                  }))
+                }
+              />
+            </FormField>
+            <FormField
+              label={`${SHIFT_LABELS[shift]} end time`}
+              error={errors[`shiftHours.${shift}.endTime`]}
+            >
+              <Input
+                type="time"
+                value={hours.endTime}
+                onChange={(event) =>
+                  setShiftHours((current) => ({
+                    ...current,
+                    [shift]: {
+                      ...(current[shift] ?? { startTime: '', endTime: '' }),
+                      endTime: event.target.value,
+                    },
+                  }))
+                }
+              />
+            </FormField>
+          </fieldset>
+        );
+      })}
       <CheckboxGroup
         legend="Types of job"
         columns={3}
-        options={JOB_TYPES.map((t) => ({ value: t, label: JOB_TYPE_LABELS[t] }))}
+        options={APPLICANT_JOB_TYPES.map((t) => ({ value: t, label: JOB_TYPE_LABELS[t] }))}
         value={jobTypes}
         onChange={setJobTypes}
       />

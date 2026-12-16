@@ -3,13 +3,11 @@ import { schema } from '@jobbank/db';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError } from 'better-auth/api';
-import { emailOTP, phoneNumber, twoFactor } from 'better-auth/plugins';
+import { phoneNumber, twoFactor } from 'better-auth/plugins';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
-import { sendMail } from '@/lib/mail/mailer';
-import { signInCodeEmail } from '@/lib/mail/templates';
 import { verifyOtpCode } from './otp';
 import { getAuthSecret } from './secret';
 
@@ -22,12 +20,49 @@ export const placeholderEmailFor = (e164: string) =>
 export const isPlaceholderEmail = (email: string) =>
   email.endsWith(`@${schema.PLACEHOLDER_EMAIL_DOMAIN}`);
 
+function privateLanOrigin(request?: Request): string | undefined {
+  const host = request?.headers.get('host');
+  if (!request || !host) return undefined;
+
+  try {
+    const requestUrl = new URL(request.url);
+    const hostUrl = new URL(`${requestUrl.protocol}//${host}`);
+    const octets = hostUrl.hostname.split('.').map(Number);
+    const [first, second] = octets;
+    if (
+      !['http:', 'https:'].includes(requestUrl.protocol) ||
+      hostUrl.username ||
+      hostUrl.password ||
+      hostUrl.pathname !== '/' ||
+      hostUrl.search ||
+      hostUrl.hash ||
+      octets.length !== 4 ||
+      first === undefined ||
+      second === undefined ||
+      octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
+    ) {
+      return undefined;
+    }
+
+    const isPrivate =
+      first === 10 ||
+      (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && second === 168);
+    return isPrivate ? hostUrl.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function createAuth() {
   return betterAuth({
     appName: 'Saylani Job Bank',
     baseURL: env.NEXT_PUBLIC_APP_URL,
     secret: getAuthSecret(),
-    trustedOrigins: [env.NEXT_PUBLIC_APP_URL],
+    trustedOrigins:
+      env.NODE_ENV === 'production'
+        ? [env.NEXT_PUBLIC_APP_URL]
+        : (request) => [env.NEXT_PUBLIC_APP_URL, privateLanOrigin(request)],
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
@@ -67,23 +102,22 @@ function createAuth() {
       maxPasswordLength: 128,
     },
     plugins: [
-      // Employers can sign in with a code emailed to them (existing accounts only).
-      emailOTP({
-        otpLength: 6,
-        expiresIn: 300,
-        allowedAttempts: 5,
-        storeOTP: 'hashed',
-        disableSignUp: true,
-        sendVerificationOTP: async ({ email, otp, type }) => {
-          if (type !== 'sign-in') return;
-          await sendMail({ to: email, ...signInCodeEmail({ code: otp, expiresMinutes: 5 }) });
-        },
-      }),
-      // Authenticator-app 2FA: required for Super Admin / Branch Admin, optional for others.
+      // Authenticator-app 2FA: required for every password role (Super Admin,
+      // Branch Admin, Verifier, Interviewer-Scheduler, Staff, Employer —
+      // see TWO_FACTOR_REQUIRED_ROLES in @jobbank/shared).
+      // (Employer email-code sign-in was retired with mandatory employer 2FA
+      // 2026-11-15: a passwordless emailed code would bypass the authenticator,
+      // so the emailOTP plugin was removed rather than left as a back door.)
       twoFactor({
         issuer: 'Saylani Job Bank',
         backupCodeOptions: { amount: 10, length: 10 },
         twoFactorCookieMaxAge: 600,
+        // 30 days — kept as the plugin's ceiling, but inert for 2FA-required
+        // roles: domains/auth/service.ts never grants trust for them (it
+        // clears pre-existing trust rows at password sign-in and forces
+        // trustDevice: false at the 2FA step), so no trust cookie is ever
+        // written for a password sign-in. The cookie is Secure whenever
+        // NEXT_PUBLIC_APP_URL is https (useSecureCookies above).
         trustDeviceMaxAge: 30 * 24 * 60 * 60,
       }),
       phoneNumber({

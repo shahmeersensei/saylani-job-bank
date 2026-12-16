@@ -1,10 +1,17 @@
 import {
   ageOn,
+  assistedAddressSchema,
+  certificationsSchema,
   computeCompleteness,
+  educationSchema,
   experienceSchema,
   identityVerificationSchema,
+  karachiDay,
+  pkMobileSchema,
+  pkPhoneSchema,
   preferencesSchema,
   registerApplicantSchema,
+  staffRegisterApplicantSchema,
   updatePersonalSchema,
   type ProfileFacts,
 } from '@jobbank/shared';
@@ -57,16 +64,14 @@ describe('profile completeness', () => {
 });
 
 describe('applicant status machine', () => {
-  it('activates only when nothing is missing, and only from DRAFT', () => {
+  it('has no DRAFT state and no ACTIVATE transition: profiles are ACTIVE from creation (removed 2026-11-09)', () => {
+    expect(applicantMachine.states).toEqual(['ACTIVE', 'INACTIVE', 'RESTRICTED']);
     expect(
-      applicantMachine.check('DRAFT', 'ACTIVATE', { activationMissing: ['documents'] }, 'system'),
-    ).toMatchObject({ ok: false, message: expect.stringContaining('CNIC front and back') });
+      applicantMachine.availableEvents('ACTIVE', { activationMissing: [] }, ['APPLICANT']),
+    ).toEqual(['DEACTIVATE']);
     expect(
-      applicantMachine.check('DRAFT', 'ACTIVATE', { activationMissing: [] }, 'system'),
-    ).toEqual({ ok: true, to: 'ACTIVE' });
-    expect(
-      applicantMachine.check('ACTIVE', 'ACTIVATE', { activationMissing: [] }, 'system').ok,
-    ).toBe(false);
+      applicantMachine.availableEvents('INACTIVE', { activationMissing: [] }, ['APPLICANT']),
+    ).toEqual(['REACTIVATE']);
   });
 
   it('lets the applicant or staff pause and resume, but not employers or the system', () => {
@@ -79,10 +84,49 @@ describe('applicant status machine', () => {
     expect(applicantMachine.check('ACTIVE', 'DEACTIVATE', ctx, 'system').ok).toBe(false);
   });
 
-  it('has no way out of RESTRICTED yet (the blacklist module owns it)', () => {
+  it('restricts from ACTIVE or INACTIVE, and only admins lift it (M31)', () => {
+    const ctx = { activationMissing: [] };
+    expect(applicantMachine.transition('ACTIVE', 'RESTRICT', ctx, ['BRANCH_ADMIN'])).toBe(
+      'RESTRICTED',
+    );
+    expect(applicantMachine.transition('INACTIVE', 'RESTRICT', ctx, ['SUPER_ADMIN'])).toBe(
+      'RESTRICTED',
+    );
+    expect(applicantMachine.check('RESTRICTED', 'RESTRICT', ctx, ['STAFF']).ok).toBe(false);
+    // The applicant cannot lift their own restriction; staff cannot either.
+    expect(applicantMachine.check('RESTRICTED', 'REACTIVATE', ctx, ['APPLICANT']).ok).toBe(false);
+    expect(applicantMachine.check('RESTRICTED', 'REACTIVATE', ctx, ['STAFF']).ok).toBe(false);
+    expect(applicantMachine.transition('RESTRICTED', 'REACTIVATE', ctx, ['BRANCH_ADMIN'])).toBe(
+      'ACTIVE',
+    );
+    // …but not while the profile is incomplete.
     expect(
-      applicantMachine.availableEvents('RESTRICTED', { activationMissing: [] }, ['STAFF']),
-    ).toEqual([]);
+      applicantMachine.check('RESTRICTED', 'REACTIVATE', { activationMissing: ['documents'] }, [
+        'SUPER_ADMIN',
+      ]).ok,
+    ).toBe(false);
+    expect(applicantMachine.transition('RESTRICTED', 'DEACTIVATE', ctx, ['SUPER_ADMIN'])).toBe(
+      'INACTIVE',
+    );
+  });
+
+  it('lets a Super Admin pause and resume profiles (H20)', () => {
+    const ctx = { activationMissing: [] };
+    expect(applicantMachine.transition('ACTIVE', 'DEACTIVATE', ctx, ['SUPER_ADMIN'])).toBe(
+      'INACTIVE',
+    );
+    expect(applicantMachine.transition('INACTIVE', 'REACTIVATE', ctx, ['SUPER_ADMIN'])).toBe(
+      'ACTIVE',
+    );
+  });
+
+  it('has no DEMOTE transition: losing completeness no longer sends a profile back (removed 2026-11-09)', () => {
+    const ctx = { activationMissing: ['documents' as const] };
+    expect(applicantMachine.availableEvents('ACTIVE', ctx, 'system')).toEqual([]);
+    expect(applicantMachine.availableEvents('ACTIVE', ctx, ['SUPER_ADMIN'])).toEqual([
+      'DEACTIVATE',
+      'RESTRICT',
+    ]);
   });
 });
 
@@ -149,12 +193,30 @@ describe('section rules', () => {
     ).toBe(false);
   });
 
-  it('caps the willing radius at 10 km and rejects duplicate categories', () => {
+  it('rejects duplicate categories in preferences', () => {
     const base = { categoryCodes: ['DRIVING'], shifts: [], jobTypes: [] };
-    expect(preferencesSchema.safeParse({ ...base, willingRadiusM: 10_000 }).success).toBe(true);
-    expect(preferencesSchema.safeParse({ ...base, willingRadiusM: 10_500 }).success).toBe(false);
     expect(
       preferencesSchema.safeParse({ ...base, categoryCodes: ['DRIVING', 'DRIVING'] }).success,
+    ).toBe(false);
+  });
+
+  it('accepts hours for selected shifts and rejects hours for unselected shifts', () => {
+    const base = {
+      categoryCodes: ['DRIVING'],
+      shifts: ['DAY'],
+      jobTypes: ['FULL_TIME'],
+    };
+    expect(
+      preferencesSchema.safeParse({
+        ...base,
+        shiftHours: { DAY: { startTime: '08:00', endTime: '16:00' } },
+      }).success,
+    ).toBe(true);
+    expect(
+      preferencesSchema.safeParse({
+        ...base,
+        shiftHours: { NIGHT: { startTime: '22:00', endTime: '06:00' } },
+      }).success,
     ).toBe(false);
   });
 
@@ -166,5 +228,121 @@ describe('section rules', () => {
     expect(
       identityVerificationSchema.safeParse({ outcome: 'VERIFIED', method: 'IN_PERSON' }).success,
     ).toBe(true);
+  });
+
+  it('rejects a future completion year unless the education is current (L13)', () => {
+    const nextYear = new Date().getUTCFullYear() + 1;
+    const item = { levelCode: 'BACHELORS', completionYear: nextYear, isCurrent: false };
+    expect(educationSchema.safeParse({ items: [item] }).success).toBe(false);
+    expect(educationSchema.safeParse({ items: [{ ...item, isCurrent: true }] }).success).toBe(true);
+    expect(
+      educationSchema.safeParse({
+        items: [{ ...item, completionYear: new Date().getUTCFullYear() }],
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects a certification issued in the future (L13)', () => {
+    const now = new Date();
+    const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+      .toISOString()
+      .slice(0, 7);
+    expect(
+      certificationsSchema.safeParse({ items: [{ name: 'First Aid', issuedMonth: nextMonth }] })
+        .success,
+    ).toBe(false);
+    expect(
+      certificationsSchema.safeParse({
+        items: [{ name: 'First Aid', issuedMonth: now.toISOString().slice(0, 7) }],
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects a past available-from date (L15)', () => {
+    const base = { categoryCodes: ['DRIVING'], shifts: [], jobTypes: [] };
+    const yesterday = karachiDay(new Date(Date.now() - 86_400_000));
+    expect(preferencesSchema.safeParse({ ...base, availableFrom: yesterday }).success).toBe(false);
+    expect(preferencesSchema.safeParse({ ...base, availableFrom: karachiDay() }).success).toBe(
+      true,
+    );
+  });
+});
+
+describe('phone schemas (M21)', () => {
+  it('accepts a 03xx mobile in both schemas', () => {
+    expect(pkPhoneSchema.parse('0300 1234567')).toBe('+923001234567');
+    expect(pkMobileSchema.parse('0300 1234567')).toBe('+923001234567');
+    expect(pkMobileSchema.parse('+92 300 1234567')).toBe('+923001234567');
+  });
+
+  it('accepts a landline only in the landline-tolerant schema', () => {
+    expect(pkPhoneSchema.parse('021 34567890')).toBe('+922134567890');
+    expect(pkMobileSchema.safeParse('021 34567890').success).toBe(false);
+    expect(pkMobileSchema.safeParse('0213456789').success).toBe(false);
+  });
+
+  // No prefix allowlist any more (2026-12-02): any 3xx prefix is
+  // accepted as long as the number is 10 digits starting with 3.
+  it('accepts any 3xx prefix, including previously unlisted ones', () => {
+    expect(pkMobileSchema.parse('03991234567')).toBe('+923991234567');
+    expect(pkMobileSchema.parse('+923991234567')).toBe('+923991234567');
+    expect(pkMobileSchema.parse('03702123231')).toBe('+923702123231');
+    expect(pkMobileSchema.parse('03451234567')).toBe('+923451234567');
+  });
+});
+
+describe('staff registration address (2026-12-02)', () => {
+  // The staff form marks Address * and City * required, but an empty
+  // address used to register anyway: the address line was optional and
+  // the whole address object was optional in the staff schema.
+  const validRegistration = {
+    branchId: '00000000-0000-4000-8000-000000000001',
+    fullName: 'Assisted Applicant',
+    fatherName: 'Applicant Father',
+    cnic: '4210112345671',
+    dateOfBirth: '1998-04-12',
+    gender: 'FEMALE' as const,
+    phone: '+923001234567',
+    email: '',
+    address: {
+      addressLine: 'House 12, Block 13-D',
+      cityCode: 'KARACHI',
+      areaCode: null,
+      location: null,
+    },
+  };
+
+  it('rejects an empty residential address line', () => {
+    expect(
+      assistedAddressSchema.safeParse({
+        location: null,
+        addressLine: '',
+        cityCode: 'KARACHI',
+        areaCode: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      assistedAddressSchema.safeParse({
+        location: null,
+        addressLine: 'House 12, Block 13-D',
+        cityCode: 'KARACHI',
+        areaCode: null,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects a staff registration with no address at all', () => {
+    const { address: _omitted, ...withoutAddress } = validRegistration;
+    expect(staffRegisterApplicantSchema.safeParse(withoutAddress).success).toBe(false);
+    expect(staffRegisterApplicantSchema.safeParse(validRegistration).success).toBe(true);
+  });
+
+  it('rejects a staff registration with an empty address line', () => {
+    expect(
+      staffRegisterApplicantSchema.safeParse({
+        ...validRegistration,
+        address: { ...validRegistration.address, addressLine: '' },
+      }).success,
+    ).toBe(false);
   });
 });

@@ -10,6 +10,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  matching:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/matching/pyproject.toml
+
+      - name: Install matching service
+        working-directory: services/matching
+        run: python -m pip install -e '.[dev]'
+
+      - name: Lint matching service
+        working-directory: services/matching
+        run: ruff check app tests
+
+      - name: Test matching service
+        working-directory: services/matching
+        run: pytest -q
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -19,7 +44,12 @@ jobs:
         image: postgis/postgis:16-3.4
         env:
           POSTGRES_USER: jobbank
-          POSTGRES_PASSWORD: jobbank
+          # No hardcoded password: service containers start before any step
+          # runs, so no step can generate a secret for them — instead every
+          # credential in this job derives from github.run_id, unique per
+          # run and never committed. The provision step below uses the same
+          # values, so the app, migrator and role setup all agree.
+          POSTGRES_PASSWORD: ci-pg-${{ github.run_id }}
           POSTGRES_DB: jobbank
         ports: ['5433:5432']
         options: >-
@@ -27,17 +57,24 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 20
 
     env:
-      DATABASE_URL: postgres://app_rw:app_rw@localhost:5433/jobbank
-      DATABASE_MIGRATOR_URL: postgres://jobbank:jobbank@localhost:5433/jobbank
+      DATABASE_URL: postgres://app_rw:ci-app-${{ github.run_id }}@localhost:5433/jobbank
+      DATABASE_MIGRATOR_URL: postgres://jobbank:ci-pg-${{ github.run_id }}@localhost:5433/jobbank
       NEXT_PUBLIC_APP_URL: http://localhost:3000
       S3_ENDPOINT: http://localhost:8333
-      S3_ACCESS_KEY_ID: ci
-      S3_SECRET_ACCESS_KEY: ci
+      S3_ACCESS_KEY_ID: ci-${{ github.run_id }}
+      S3_SECRET_ACCESS_KEY: ci-${{ github.run_id }}
       S3_BUCKET: jobbank-documents
       S3_FORCE_PATH_STYLE: 'true'
 
     steps:
       - uses: actions/checkout@v4
+
+      # Dependency-free gates: fail fast before installing anything.
+      - name: Secret scan (tracked files)
+        run: bash scripts/ci/secret-scan.sh
+
+      - name: Migration consistency check
+        run: node scripts/ci/check-migrations.mjs
 
       - uses: actions/setup-node@v4
         with:
@@ -48,11 +85,27 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # Ephemeral test credentials, generated fresh per run and never committed.
+      # The integration/Jest suites seed the test DB from the local creds.txt
+      # and sign in with it; nothing in the repo may contain a real value.
+      - name: Generate ephemeral test credentials
+        run: |
+          DEV_PW="ci-$(openssl rand -hex 12)"
+          {
+            echo "Super Admin: superadmin@jobbank.local / $DEV_PW"
+            echo "Branch Admin (Karachi): branchadmin.khi@jobbank.local / $DEV_PW"
+            echo "Verifier (Karachi): verifier.khi@jobbank.local / $DEV_PW"
+            echo "Staff: staff.khi@jobbank.local or staff.lhr@jobbank.local / $DEV_PW"
+            echo "Employer: employer@jobbank.local / $DEV_PW"
+          } > creds.txt
+          echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
       # Mirrors the pg-init-roles config in docker-compose.yml (service containers can't take it).
+      # Same per-run passwords as the service/job env above (github.run_id).
       - name: Provision database roles
         run: |
-          PGPASSWORD=jobbank psql -h localhost -p 5433 -U jobbank -d jobbank -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE ROLE app_rw LOGIN PASSWORD 'app_rw';
+          PGPASSWORD=ci-pg-${{ github.run_id }} psql -h localhost -p 5433 -U jobbank -d jobbank -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE app_rw LOGIN PASSWORD 'ci-app-${{ github.run_id }}';
           GRANT CONNECT ON DATABASE jobbank TO app_rw;
           CREATE DATABASE jobbank_test OWNER jobbank;
           GRANT CONNECT ON DATABASE jobbank_test TO app_rw;

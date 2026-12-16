@@ -7,7 +7,30 @@ export interface Assignment {
 }
 
 /** Roles a Branch Admin may hand out, and only inside their own branch. */
-export const BRANCH_ADMIN_GRANTABLE: readonly Role[] = ['VERIFIER', 'STAFF'];
+export const BRANCH_ADMIN_GRANTABLE: readonly Role[] = [
+  'VERIFIER',
+  'INTERVIEWER_SCHEDULER',
+  'STAFF',
+];
+
+/**
+ * The strict Super Admin creation rule: a Super Admin account is created
+ * inside the application ONLY by an already-authenticated Super Admin, via
+ * invite (new account) or role grant (existing account). The only other
+ * permitted method is direct database creation by an authorised database
+ * administrator (packages/db/src/scripts/create-super-admin.ts). No public
+ * sign-up, invitation, or self-service path may create one: every other
+ * creation path hardcodes APPLICANT or EMPLOYER, and the dev seed is
+ * opt-in test data only. This is the named check behind the generic
+ * `canGrantRole` SUPER_ADMIN branch below — call it first so a denied
+ * attempt can be audited as a Super Admin creation attempt, not a generic
+ * role-grant failure.
+ */
+export function canCreateSuperAdmin(actor: Actor): true | string {
+  if (!hasPermission(actor, 'user:manage')) return 'You cannot manage staff accounts';
+  if (!isSuperAdmin(actor)) return 'Only a Super Admin can create a Super Admin account';
+  return true;
+}
 
 /** true, or the reason the actor may not grant `role` at `branchId`. */
 export function canGrantRole(actor: Actor, role: Role, branchId: string | null): true | string {

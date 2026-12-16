@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, Menu, Search, Command } from 'lucide-react';
+import { ChevronDown, Menu } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Avatar } from '@/components/atoms/Avatar';
 import { Button } from '@/components/atoms/Button';
@@ -17,6 +17,7 @@ export function TopBar({
   userMenuItems = [],
   actions,
   notificationsHref,
+  role = null,
   className,
 }: TopBarProps) {
   return (
@@ -39,38 +40,10 @@ export function TopBar({
         </Button>
       )}
 
-      {/* Search bar — left-anchored */}
-      <div className="hidden w-full max-w-xs md:flex">
-        <label className="sr-only" htmlFor="topbar-search">
-          Search
-        </label>
-        <div className="relative w-full">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-            style={{ color: 'var(--fg-muted)' }}
-            aria-hidden="true"
-          />
-          <input
-            id="topbar-search"
-            type="search"
-            placeholder="Search…"
-            className="w-full rounded-xl border py-2 pr-10 pl-9 text-sm transition-colors outline-none focus:ring-2"
-            style={{
-              borderColor: 'var(--border)',
-              background: 'var(--surface-muted)',
-              color: 'var(--fg)',
-            }}
-          />
-          <span
-            className="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-0.5 rounded px-1 py-0.5 font-mono text-xs"
-            style={{ background: 'var(--surface-sunken)', color: 'var(--fg-muted)' }}
-            aria-hidden="true"
-          >
-            <Command className="size-3" />K
-          </span>
-        </div>
-      </div>
-
+      {/* 2026-12-03: the header search box was removed for all roles — it
+          was not in the PRD and was not a universal search, just a shortcut
+          that pushed one list page's ?q= filter. List pages keep their own
+          search/filters (e.g. ApplicantsTable). */}
       {/* Spacer pushes right-side items to the end */}
       <div className="flex-1" />
 
@@ -93,7 +66,7 @@ export function TopBar({
         {actions}
 
         {/* Notification bell */}
-        <NotificationBell viewAllHref={notificationsHref} />
+        <NotificationBell viewAllHref={notificationsHref} role={role} />
       </div>
 
       {user && (
@@ -101,6 +74,7 @@ export function TopBar({
           <DropdownMenu.Trigger asChild>
             <button
               type="button"
+              id="account-menu-trigger"
               className="hover:bg-surface-muted focus-visible:focus-ring flex items-center gap-2 rounded-xl p-1 pr-2 transition-colors"
               aria-label={`Account menu for ${user.name}`}
             >
@@ -118,6 +92,7 @@ export function TopBar({
             <DropdownMenu.Content
               align="end"
               sideOffset={8}
+              aria-labelledby="account-menu-trigger"
               className="border-border bg-surface shadow-popover z-40 min-w-52 rounded-xl border p-1"
             >
               <div className="border-border mb-1 border-b px-3 py-2.5 md:hidden">

@@ -1,24 +1,19 @@
 'use client';
 
 import {
-  APPLICANT_STATUS_LABELS,
   GENDER_LABELS,
   IDENTITY_STATUS_LABELS,
   JOB_TYPE_LABELS,
   LANGUAGE_PROFICIENCY_LABELS,
   SHIFT_LABELS,
+  SHIFTS,
   SKILL_LEVEL_LABELS,
-  type ProfileSectionId,
 } from '@jobbank/shared';
 import {
   AlertCircle,
   Award,
   Briefcase,
-  Building2,
-  Calendar,
   CheckCircle2,
-  ChevronRight,
-  ExternalLink,
   FileCheck,
   FileText,
   GraduationCap,
@@ -27,7 +22,6 @@ import {
   MapPin,
   Pencil,
   Phone,
-  ShieldCheck,
   Sparkles,
   User,
 } from 'lucide-react';
@@ -35,6 +29,7 @@ import NextLink from 'next/link';
 import { Button, StatusPill } from '@/components/atoms';
 import type { ApplicantDocumentType, ApplicantProfile } from '@/domains/applicant';
 import { maskCnic } from '@/lib/format/cnic';
+import { formatDate } from '@/lib/format/date';
 import { formatPkMobileDisplay } from '@/lib/format/phone';
 import {
   APPLICANT_STATUS_PILL,
@@ -69,7 +64,7 @@ function formatMonth(monthStr?: string | null): string {
   const [year, month] = monthStr.split('-');
   if (!year || !month) return monthStr;
   const date = new Date(Number(year), Number(month) - 1);
-  return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 }
 
 export function ApplicantProfileView({
@@ -270,7 +265,7 @@ export function ApplicantProfileView({
             <div>
               <p className="text-fg-muted text-xs font-medium">Date of Birth & Age</p>
               <p className="text-fg mt-0.5 text-sm font-semibold">
-                {personal.dateOfBirth} ({age} years)
+                {formatDate(personal.dateOfBirth)} ({age} years)
               </p>
             </div>
             <div>
@@ -332,7 +327,7 @@ export function ApplicantProfileView({
             {address?.location && (
               <div className="text-primary bg-primary-soft/50 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium sm:col-span-2">
                 <CheckCircle2 className="size-4 shrink-0" />
-                Home location pin is recorded for nearby radius job matching.
+                Home location pin is recorded.
               </div>
             )}
           </div>
@@ -646,29 +641,45 @@ export function ApplicantProfileView({
             <div>
               <p className="text-fg-muted text-xs font-medium">Job Types</p>
               <div className="mt-1 flex flex-wrap gap-1.5">
-                {profile.preferences?.jobTypes && profile.preferences.jobTypes.length > 0 ? (
-                  profile.preferences.jobTypes.map((t) => (
-                    <span
-                      key={t}
-                      className="bg-surface-muted text-fg border-border rounded-md border px-2 py-0.5 text-xs font-medium"
-                    >
-                      {JOB_TYPE_LABELS[t] ?? t}
-                    </span>
-                  ))
+                {profile.preferences?.jobTypes.some((t) => t !== 'ROTATING') ? (
+                  profile.preferences.jobTypes
+                    .filter((t) => t !== 'ROTATING')
+                    .map((t) => (
+                      <span
+                        key={t}
+                        className="bg-surface-muted text-fg border-border rounded-md border px-2 py-0.5 text-xs font-medium"
+                      >
+                        {JOB_TYPE_LABELS[t] ?? t}
+                      </span>
+                    ))
                 ) : (
                   <span className="text-fg-muted text-sm italic">Any job type</span>
                 )}
               </div>
             </div>
-
-            {profile.preferences?.willingRadiusM && (
-              <div className="sm:col-span-2">
-                <p className="text-fg-muted text-xs font-medium">Willing Travel Radius</p>
-                <p className="text-fg mt-0.5 text-sm font-semibold">
-                  Up to {profile.preferences.willingRadiusM / 1000} km from home
-                </p>
+            <div>
+              <p className="text-fg-muted text-xs font-medium">Shift hours</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {profile.preferences?.shiftHours &&
+                SHIFTS.some((shift) => profile.preferences?.shiftHours?.[shift]) ? (
+                  SHIFTS.flatMap((shift) => {
+                    const hours = profile.preferences?.shiftHours?.[shift];
+                    return hours
+                      ? [
+                          <span
+                            key={shift}
+                            className="bg-surface-muted text-fg border-border rounded-md border px-2 py-0.5 text-xs font-medium"
+                          >
+                            {SHIFT_LABELS[shift]}: {hours.startTime} to {hours.endTime}
+                          </span>,
+                        ]
+                      : [];
+                  })
+                ) : (
+                  <span className="text-fg-muted text-sm italic">Not specified</span>
+                )}
               </div>
-            )}
+            </div>
           </div>
         </section>
 

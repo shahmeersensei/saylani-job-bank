@@ -1,9 +1,11 @@
 export {
   createNotification,
+  createNotifications,
   getNewNotificationsSince,
   listMyNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  notifyBranchAdmins,
   notifyCompanyEmployers,
   type CreateNotificationInput,
   type NotificationType,

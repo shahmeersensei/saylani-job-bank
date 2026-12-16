@@ -18,6 +18,13 @@ export const MASTER_DATA_TYPES = [
   'VERIFICATION_REJECTION_REASON',
   'WITHDRAWAL_REASON',
   'INDUSTRY',
+  /**
+   * Designations with their salary range (job posting form, 2026-11-10):
+   * a job's salary must fall inside its designation's range, when a range
+   * is stored. No rows are seeded — the user supplies the designation
+   * list and ranges; Super Admin adds them in master data.
+   */
+  'DESIGNATION',
 ] as const;
 
 export type MasterDataType = (typeof MASTER_DATA_TYPES)[number];
@@ -36,6 +43,7 @@ export const MASTER_DATA_TYPE_LABELS: Record<MasterDataType, string> = {
   VERIFICATION_REJECTION_REASON: 'Company verification rejection reasons',
   WITHDRAWAL_REASON: 'Match withdrawal reasons',
   INDUSTRY: 'Industries',
+  DESIGNATION: 'Designations',
 };
 
 /** Which type an item's parent must be, and whether a parent is required. */
@@ -46,14 +54,18 @@ export const MASTER_DATA_PARENT: Partial<
   AREA: { type: 'CITY', required: true },
 };
 
-export const MASTER_DATA_CODE_PATTERN = /^[A-Z0-9]+(_[A-Z0-9]+)*$/;
+// Hyphens are allowed (e.g. GULSHAN-E-IQBAL); the schema uppercases input.
+export const MASTER_DATA_CODE_PATTERN = /^[A-Z0-9]+([_-][A-Z0-9]+)*$/;
 
 export const masterDataCodeSchema = z
   .string()
   .trim()
   .toUpperCase()
   .max(48)
-  .regex(MASTER_DATA_CODE_PATTERN, 'Use capital letters, digits and underscores, e.g. CNIC_FRONT');
+  .regex(
+    MASTER_DATA_CODE_PATTERN,
+    'Use letters, digits, hyphens or underscores with no spaces — e.g. GULSHAN-E-IQBAL',
+  );
 
 /** "Mobile phone repair" → "MOBILE_PHONE_REPAIR" (a suggestion; the admin can edit it). */
 export function suggestMasterDataCode(label: string): string {
@@ -134,6 +146,11 @@ export const MASTER_DATA_META = {
   VERIFICATION_REJECTION_REASON: reasonMeta,
   WITHDRAWAL_REASON: reasonMeta,
   INDUSTRY: z.strictObject({}),
+  DESIGNATION: z.strictObject({
+    /** Monthly salary range (PKR) for this designation; either end may be left unset. */
+    salaryMin: z.number().int().min(0).max(10_000_000).optional(),
+    salaryMax: z.number().int().min(0).max(10_000_000).optional(),
+  }),
 } as const satisfies Record<MasterDataType, z.ZodType>;
 
 export type MasterDataMeta<T extends MasterDataType> = z.infer<(typeof MASTER_DATA_META)[T]>;

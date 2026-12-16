@@ -1,12 +1,7 @@
-import {
-  DEFAULT_COMPANY_DOCUMENT_REQUIREMENTS,
-  MASTER_DATA_PARENT,
-  type LegalStructure,
-  type MasterDataType,
-} from '@jobbank/shared';
+import { MASTER_DATA_PARENT, type MasterDataType } from '@jobbank/shared';
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../client';
-import { companyDocumentRequirements, holidays, masterData } from '../schema';
+import { holidays, masterData } from '../schema';
 import type { SeedStep } from '../scripts/seed';
 
 /**
@@ -402,7 +397,14 @@ export const MASTER_DATA_SEED: Record<MasterDataType, SeedItem[]> = {
       { requiredAlternativeForCategories: ['HEALTHCARE'] },
     ),
     doc('CHARACTER_CERTIFICATE', 'Police character certificate', 'APPLICANT', false),
-    doc('AUTHORISED_PERSON_CNIC', 'CNIC of authorised person', 'COMPANY', true),
+    doc('AUTHORISED_PERSON_CNIC_FRONT', 'CNIC of authorised person — front', 'COMPANY', true, [
+      'image/jpeg',
+      'image/png',
+    ]),
+    doc('AUTHORISED_PERSON_CNIC_BACK', 'CNIC of authorised person — back', 'COMPANY', true, [
+      'image/jpeg',
+      'image/png',
+    ]),
     doc('NTN_CERTIFICATE', 'NTN certificate', 'COMPANY', false),
     doc('SECP_REGISTRATION', 'SECP incorporation certificate', 'COMPANY', false),
     doc('BUSINESS_REGISTRATION', 'Business registration / chamber certificate', 'COMPANY', false),
@@ -504,17 +506,12 @@ export const MASTER_DATA_SEED: Record<MasterDataType, SeedItem[]> = {
     ['GOVERNMENT', 'Government & public sector'],
     ['OTHER', 'Other'],
   ].map(([code, label]) => ({ code: code!, label: label! })),
+  // DESIGNATION (job posting form, 2026-11-10): intentionally empty — the
+  // user supplies the designation list with its salary ranges, and Super
+  // Admin adds them in Master data. Until then a job's designation is
+  // free text and no salary-range check can run.
+  DESIGNATION: [],
 };
-
-/** Required company documents per legal structure (M7); insert-only like the lists above. */
-export const COMPANY_DOCUMENT_REQUIREMENT_SEED = Object.entries(
-  DEFAULT_COMPANY_DOCUMENT_REQUIREMENTS,
-).flatMap(([legalStructure, codes]) =>
-  codes.map((documentTypeCode) => ({
-    legalStructure: legalStructure as LegalStructure,
-    documentTypeCode,
-  })),
-);
 
 /**
  * Gregorian-date federal holidays only. Islamic holidays (Eid ul Fitr, Eid ul Adha, Ashura,
@@ -536,7 +533,7 @@ export const HOLIDAY_SEED = [2026, 2027].flatMap((year) =>
 );
 
 export const masterDataSeed: SeedStep = {
-  name: 'master data, holidays & company document requirements',
+  name: 'master data & holidays',
   async run(db: Database) {
     await db.transaction(async (tx) => {
       // Parents first (categories before skills, cities before areas).
@@ -578,10 +575,6 @@ export const masterDataSeed: SeedStep = {
         }
       }
       await tx.insert(holidays).values(HOLIDAY_SEED).onConflictDoNothing({ target: holidays.date });
-      await tx
-        .insert(companyDocumentRequirements)
-        .values(COMPANY_DOCUMENT_REQUIREMENT_SEED)
-        .onConflictDoNothing();
     });
   },
 };
