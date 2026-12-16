@@ -1,0 +1,12 @@
+Local development accounts — copy this file to creds.txt (gitignored, never
+commit it), replace the placeholder with a local password of at least 10
+characters, then seed with SEED_DEV_DATA=true. The dev seed creates these
+accounts with the passwords below, so they sign in locally exactly as
+written here. Never use these accounts or this password in production.
+
+Super Admin: superadmin@jobbank.local / <choose-a-local-password>
+Branch Admin (Karachi): branchadmin.khi@jobbank.local / <choose-a-local-password>
+Verifier (Karachi): verifier.khi@jobbank.local / <choose-a-local-password>
+Staff: staff.khi@jobbank.local or staff.lhr@jobbank.local / <choose-a-local-password>
+Employer: employer@jobbank.local / <choose-a-local-password>
+Applicant: sign in with a mobile number; the SMS code is printed in the dev server log.
