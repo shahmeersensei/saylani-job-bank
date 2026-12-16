@@ -1,5 +1,5 @@
 import { requireRole } from '@/domains/auth';
-import { getCompanyDetail } from '@/domains/company';
+import { getCompanyLegalName } from '@/domains/company';
 import { getJobDetail } from '@/domains/job';
 import { masterDataLabels } from '@/domains/settings';
 import { NotFoundError, ScopeViolationError } from '@/domains/shared/errors';
@@ -126,7 +126,11 @@ export default async function VerifierJobDetailPage({
   try {
     const job = await getJobDetail(actor, id);
     const [company, labels] = await Promise.all([
-      getCompanyDetail(actor, job.companyId),
+      // 2026-12-09: only the legal name is shown here, so load just that —
+      // getCompanyDetail builds the full CompanyView including
+      // company_documents, which crashes on a DB where migration 0057
+      // dropped those tables.
+      getCompanyLegalName(actor, job.companyId),
       masterDataLabels(['EDUCATION_LEVEL', 'JOB_CATEGORY', 'LANGUAGE', 'SKILL', 'CITY']),
     ]);
     const pill = STATUS_BADGE[job.status];
@@ -179,7 +183,7 @@ export default async function VerifierJobDetailPage({
               </div>
               <h1 className="text-fg text-2xl font-bold">{job.title}</h1>
               <p className="text-sm" style={{ color: 'var(--fg-muted)' }}>
-                {catLabel(job.categoryCode)} · {company.details.legalName}
+                {catLabel(job.categoryCode)} · {company.legalName}
               </p>
             </div>
           </header>

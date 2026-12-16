@@ -296,6 +296,36 @@ describe('verifier job posting', () => {
     expect(savedLocation).toBeDefined();
   });
 
+  // 2026-12-09: the map pin is optional — the address text the verifier
+  // typed is the location. A job posted with address + city only (the
+  // geocoder found no match, so no pin) still goes live, keeps a
+  // job_locations row with a NULL pin, and still enqueues matching.
+  it('a verifier-posted job goes live with address text only (no pin)', async () => {
+    const { status, body } = await call(createStaffJob, '/api/v1/jobs', {
+      jar: verifierJar,
+      method: 'POST',
+      body: {
+        ...staffPostBody(`Verifier No-Pin Rider ${tag}`),
+        location: {
+          addressLine: 'Millennium Mall, Gulshan-e-Iqbal',
+          cityCode: 'KARACHI',
+        },
+      },
+    });
+    expect(status).toBe(201);
+    expect(body.data.status).toBe('OPEN');
+    expect(body.data.publishedAt).toBeTruthy();
+    const [savedLocation] = await db.select().from(jl).where(eq(jl.jobId, body.data.id));
+    expect(savedLocation).toBeDefined();
+    expect(savedLocation!.addressLine).toBe('Millennium Mall, Gulshan-e-Iqbal');
+    expect(savedLocation!.cityCode).toBe('KARACHI');
+    expect(savedLocation!.location).toBeNull();
+    const [outbox] = await db.select().from(mo).where(eq(mo.dedupeKey, body.data.id));
+    expect(outbox).toBeDefined();
+    expect(outbox!.eventType).toBe('JOB_MATCH_REQUESTED');
+    expect(outbox!.status).toBe('PENDING');
+  });
+
   it('staff can no longer post jobs', async () => {
     const { status } = await call(createStaffJob, '/api/v1/jobs', {
       jar: staffJar,

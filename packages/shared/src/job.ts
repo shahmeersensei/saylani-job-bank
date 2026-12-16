@@ -311,8 +311,11 @@ export type JobStatusInput = z.infer<typeof jobStatusSchema>;
 
 /**
  * C5: a location update must carry something to save — either a saved company
- * location, or a full ad-hoc address (address + city + pin). An empty body
- * used to delete the job's only location with a 200. The pin reuses
+ * location, or an ad-hoc address + city. The map pin is optional
+ * (2026-12-09, owner decision: the typed address is enough, no pin
+ * required) — when the geocoder finds the address the pin is stored too,
+ * otherwise the row keeps a NULL pin. An empty body used to delete the
+ * job's only location with a 200. A pin, when present, reuses
  * pakistanPointSchema (same bounds as applicant locations) instead of
  * defaulting to a Karachi-centre point the employer never chose.
  */
@@ -325,11 +328,11 @@ export const jobLocationSchema = z
   })
   .superRefine((v, ctx) => {
     if (v.companyLocationId) return;
-    if (v.addressLine && v.cityCode && v.location) return;
+    if (v.addressLine && v.cityCode) return;
     ctx.addIssue({
       code: 'custom',
       path: ['companyLocationId'],
-      message: 'Choose a saved company location, or enter an address, city and map pin',
+      message: 'Choose a saved company location, or enter an address and city',
     });
   });
 export type JobLocationInput = z.infer<typeof jobLocationSchema>;

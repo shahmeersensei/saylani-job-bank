@@ -70,9 +70,29 @@ const categories = [{ code: 'RETAIL_SALES', label: 'Retail sales' }];
 
 describe('JobManagementPanel', () => {
   beforeEach(() => {
-    apiFetchMock.mockReset().mockResolvedValue({ data: savedJob });
+    // 2026-12-10: the city select loads its options from master data —
+    // route that call to a real CITY list, everything else to the saved job.
+    apiFetchMock.mockReset().mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/v1/master-data?type=CITY')) {
+        return { data: [{ code: 'KARACHI', label: 'Karachi' }] };
+      }
+      return { data: savedJob };
+    });
     refreshMock.mockReset();
   });
+
+  // 2026-12-10: a new job needs a work location (address + a city picked
+  // from the canonical-code select) before the submit enables.
+  async function fillLocation(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(
+      screen.getByRole('textbox', { name: 'Work location' }),
+      'Block 1, Gulshan-e-Iqbal',
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Karachi' })).toBeInTheDocument();
+    });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'City' }), 'KARACHI');
+  }
 
   it('creates a global job for a selected eligible company using the shared API', async () => {
     const user = userEvent.setup();
@@ -92,6 +112,7 @@ describe('JobManagementPanel', () => {
     await user.type(screen.getByRole('textbox', { name: 'Description' }), savedJob.description);
     // Rotation is the default shift: the form asks for shift hours.
     await user.type(screen.getByRole('spinbutton', { name: 'Hours per shift' }), '8');
+    await fillLocation(user);
     await user.click(screen.getByRole('button', { name: 'Create job draft' }));
 
     await waitFor(() => {
@@ -202,6 +223,7 @@ describe('JobManagementPanel', () => {
     await user.type(screen.getByRole('textbox', { name: 'Description' }), savedJob.description);
     // Rotation is the default shift: the form asks for shift hours.
     await user.type(screen.getByRole('spinbutton', { name: 'Hours per shift' }), '8');
+    await fillLocation(user);
     await user.click(screen.getByRole('button', { name: 'Create job draft' }));
 
     await waitFor(() => {
@@ -214,7 +236,12 @@ describe('JobManagementPanel', () => {
         }),
       );
     });
-    expect(createJobSchema.safeParse(apiFetchMock.mock.calls[0]![1].body).success).toBe(true);
+    // The CITY master-data fetch runs before the POST, so find the POST
+    // call by URL instead of assuming it is the first call.
+    const postCall = apiFetchMock.mock.calls.find(
+      ([url]) => url === `/api/v1/companies/${savedJob.companyId}/jobs`,
+    )!;
+    expect(createJobSchema.safeParse(postCall[1].body).success).toBe(true);
   }, 15_000);
 
   it('collects shift hours for a rotating shift before posting', async () => {
@@ -238,6 +265,7 @@ describe('JobManagementPanel', () => {
     expect(submit).toBeDisabled();
 
     await user.type(screen.getByRole('spinbutton', { name: 'Hours per shift' }), '8');
+    await fillLocation(user);
     expect(submit).toBeEnabled();
     await user.click(submit);
 
@@ -250,7 +278,10 @@ describe('JobManagementPanel', () => {
         }),
       );
     });
-    expect(createJobSchema.safeParse(apiFetchMock.mock.calls[0]![1].body).success).toBe(true);
+    const postCall = apiFetchMock.mock.calls.find(
+      ([url]) => url === `/api/v1/companies/${savedJob.companyId}/jobs`,
+    )!;
+    expect(createJobSchema.safeParse(postCall[1].body).success).toBe(true);
   }, 15_000);
 
   it('keeps job visibility but hides mutations without the existing permission', () => {

@@ -164,10 +164,10 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
   );
 
   // ── Location: address + city typed by hand (2026-11-13 — no latitude /
-  // longitude fields). The pin the server needs for matching and
-  // publishing is located from the typed address on save (see
-  // handleSubmit); an edit keeps its saved pin when the address is
-  // unchanged and geocode fails.
+  // longitude fields). The pin is optional (2026-12-09): the typed address
+  // is the location, and a pin is added only when the geocoder finds the
+  // address on save (see handleSubmit); an edit keeps its saved pin when
+  // the address is unchanged and geocode fails.
   const saved = initialJob?.locations[0] ?? null;
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(saved?.location ?? null);
   const [addressLine, setAddressLine] = useState(saved?.addressLine ?? '');
@@ -400,9 +400,10 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
 
         // Location is sent on every save. No lat/lng fields any more
         // (2026-11-13): locate the typed address via the server geocode
-        // endpoint instead. The publish guard still needs a saved pin —
-        // when the address cannot be located the failure is shown here
-        // instead of silently leaving the job without a location.
+        // endpoint instead. The pin is optional (2026-12-09): the typed
+        // address + city is saved as the location, with a pin only when
+        // the address could be located — the publish guard needs a saved
+        // location row, not a pin.
         if (addressLine.trim().length >= 3 && cityCode) {
           const addressChanged =
             !saved || saved.addressLine !== addressLine.trim() || saved.cityCode !== cityCode;
@@ -424,24 +425,18 @@ export function JobWizard({ initialJob = null, basePath = '/employer' }: Props) 
               // Geocode down: fall back to the saved pin, if any.
             }
           }
-          if (usePin) {
-            await apiFetch<JobView>(`/api/v1/jobs/me/${jobId}/location`, {
-              method: 'PUT',
-              body: {
-                location: usePin,
-                addressLine: addressLine.trim(),
-                cityCode,
-              },
-            });
-            setLocationError(null);
-          } else {
-            // E-4: the address could not be located — say so. The job is
-            // saved, but publishing will ask for a valid location.
-            const message =
-              "We couldn't locate that address — check the address and city, then save again. A saved location is required before publishing.";
-            setLocationError(message);
-            toast.error(message);
-          }
+          // 2026-12-09: save the location with or without a pin. When the
+          // address could not be located there is no pin to send — the
+          // key is omitted (the schema rejects an explicit null).
+          await apiFetch<JobView>(`/api/v1/jobs/me/${jobId}/location`, {
+            method: 'PUT',
+            body: {
+              ...(usePin ? { location: usePin } : {}),
+              addressLine: addressLine.trim(),
+              cityCode,
+            },
+          });
+          setLocationError(null);
         } else if (addressLine.trim().length === 0) {
           setLocationError(null);
         }
