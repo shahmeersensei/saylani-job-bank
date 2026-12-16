@@ -13,7 +13,7 @@ import {
   call,
   clearRateLimits,
   errorOf,
-  getSeedDevPassword,
+  getDevPassword,
   latestOtpCode,
   otpRequestRoute,
   otpVerifyRoute,
@@ -131,7 +131,7 @@ describe('GET /api/v1/applicants — authentication and authorisation', () => {
     await clearRateLimits(['login-email', email], ['login-ip', 'untrusted']);
     const loginResponse = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
     });
     expect(loginResponse.status).toBe(200);
     const loginBody = await bodyOf<{ data?: { kind?: string } }>(loginResponse);

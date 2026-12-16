@@ -24,9 +24,6 @@ const testMigratorUrl =
 const testRuntimeUrl = withDatabase(process.env.DATABASE_URL ?? rootEnv.DATABASE_URL, testDb);
 // globalSetup runs in this (main) process, where `test.env` does not apply.
 process.env.TEST_DATABASE_MIGRATOR_URL ??= testMigratorUrl;
-// Same for the seed password: globalSetup seeds the test DB in this process,
-// so test.env (workers only) never reaches it. Mirrors the URL line above.
-process.env.SEED_DEV_PASSWORD ??= rootEnv.SEED_DEV_PASSWORD ?? '';
 
 export default defineConfig({
   test: {
@@ -77,9 +74,8 @@ export default defineConfig({
             DATABASE_URL: testRuntimeUrl,
             TEST_DATABASE_MIGRATOR_URL: testMigratorUrl,
             BETTER_AUTH_SECRET: 'integration-test-secret-integration-test-secret',
-            // Seed password for the test DB (from CI env or root .env). No default:
-            // getSeedDevPassword() fails fast with instructions if it is missing.
-            SEED_DEV_PASSWORD: process.env.SEED_DEV_PASSWORD ?? rootEnv.SEED_DEV_PASSWORD ?? '',
+            // Dev account passwords come from the local creds.txt at the
+            // repo root (see packages/db/src/seed/dev-data.ts).
             REDIS_URL: '',
             MAIL_TRANSPORT: 'memory',
           },

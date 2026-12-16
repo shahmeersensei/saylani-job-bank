@@ -34,7 +34,8 @@ cp .env.example .env      # defaults work for local development
 pnpm install
 pnpm infra:up             # start postgres, s3, redis, mailpit and wait until healthy
 pnpm db:migrate           # apply migrations (owner role)
-pnpm db:seed              # idempotent seed
+cp creds.example.txt creds.txt   # local dev accounts; choose a local password in it
+SEED_DEV_DATA=true pnpm db:seed   # idempotent seed, incl. dev accounts from creds.txt
 pnpm dev                  # http://localhost:3000
 ```
 
@@ -132,7 +133,7 @@ production. Restart the matching service after changing its configuration.
 
 `pnpm db:seed` seeds reference and master data. Development accounts (two branches — Karachi Gulshan and Lahore Johar Town — and one account per role) are included only with `SEED_DEV_DATA=true`. These are development-only accounts and are never seeded in production.
 
-- **Staff and employers** sign in at http://localhost:3000/login under **Staff & employers**. The emails and the shared development password are in [`packages/db/src/seed/dev-data.ts`](packages/db/src/seed/dev-data.ts).
+- **Staff and employers** sign in at http://localhost:3000/login under **Staff & employers**, with the accounts and passwords in your local `creds.txt` at the repo root (copy [`creds.example.txt`](creds.example.txt) to `creds.txt`, choose a local password, then seed with `SEED_DEV_DATA=true`). `creds.txt` is gitignored and must never be committed; the seed creates the dev accounts — Super Admin, Branch Admin (Karachi), Verifier (Karachi), Staff (Karachi and Lahore) and Employer, all `@jobbank.local` — with exactly those passwords.
 - **Applicants** use the **Job seekers** tab with a mobile number. In development, the SMS code is printed in the `pnpm dev` terminal (look for `📱 [dev SMS …]`). Any new Pakistani mobile number registers a new applicant.
 
 Branch Admins can view applicants, companies, and jobs in their assigned branches. They can transfer

@@ -1,5 +1,5 @@
 import { schema } from '@jobbank/db';
-import { getSeedDevPassword } from '@jobbank/db/seed/dev-data';
+import { getDevPassword } from '@jobbank/db/seed/dev-data';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { POST as acceptInvite } from '@/app/api/v1/auth/invitations/accept/route';
@@ -69,7 +69,7 @@ async function inviteAndActivateVerifier(adminJar: Jar) {
   const jar = new Jar();
   const accepted = await call(acceptInvite, '/api/v1/auth/invitations/accept', {
     method: 'POST',
-    body: { token: tokenFrom(mail.text), password: getSeedDevPassword() },
+    body: { token: tokenFrom(mail.text), password: getDevPassword() },
     jar,
   });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);

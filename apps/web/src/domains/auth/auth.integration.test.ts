@@ -1,6 +1,6 @@
 import { ROLE_PERMISSIONS, TWO_FACTOR_REQUIRED_ROLES, type Role } from '@jobbank/shared';
 import { schema } from '@jobbank/db';
-import { DEV_USERS, getSeedDevPassword } from '@jobbank/db/seed/dev-data';
+import { DEV_USERS, getDevPassword } from '@jobbank/db/seed/dev-data';
 import { and, count, desc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { POST as login } from '@/app/api/v1/auth/login/route';
@@ -216,7 +216,7 @@ describe('email + password sign-in', () => {
   it('only reveals a disabled account to someone who knows its password', async () => {
     const right = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email: 'disabled.staff@jobbank.local', password: getSeedDevPassword() },
+      body: { email: 'disabled.staff@jobbank.local', password: getDevPassword() },
     });
     expect(right.status).toBe(403);
     expect(right.body.error.details).toEqual({ reason: 'ACCOUNT_DISABLED' });
@@ -243,7 +243,7 @@ describe('email + password sign-in', () => {
   it('refuses cross-site sign-in posts (CSRF)', async () => {
     const res = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email: 'employer@jobbank.local', password: getSeedDevPassword() },
+      body: { email: 'employer@jobbank.local', password: getDevPassword() },
       headers: { origin: 'https://evil.example' },
     });
     expect(res.status).toBe(403);

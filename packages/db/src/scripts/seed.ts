@@ -15,7 +15,7 @@ export interface SeedStep {
   run: (db: Database) => Promise<void>;
 }
 
-// Dev accounts (seeded branches/users with the shared SEED_DEV_PASSWORD) are
+// Dev accounts (seeded branches/users with the passwords from the local creds.txt) are
 // OPT-IN: they are included only when SEED_DEV_DATA=true (or the caller passes
 // includeDevData explicitly). They used to be seeded by default in every
 // non-production run, which meant any `pnpm db:seed` created sign-in accounts

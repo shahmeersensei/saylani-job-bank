@@ -6,7 +6,7 @@ import {
   call,
   clearRateLimits,
   errorOf,
-  getSeedDevPassword,
+  getDevPassword,
   Jar,
   resetTwoFactor,
   signIn,
@@ -33,7 +33,7 @@ describe('RBAC on GET /api/v1/branches', () => {
     await clearRateLimits(['login-email', email], ['login-ip', 'untrusted']);
     const loginResponse = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
     });
     expect(loginResponse.status).toBe(200);
     const loginBody = await bodyOf<{ data?: { kind?: string } }>(loginResponse);
@@ -68,7 +68,7 @@ describe('blocked account', () => {
     await clearRateLimits(['login-email', email], ['login-ip', 'untrusted']);
     const right = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
     });
     expect(right.status).toBe(403);
     const error = await errorOf(right);

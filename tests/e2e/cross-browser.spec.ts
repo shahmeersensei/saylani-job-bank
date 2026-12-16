@@ -1,11 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-/** Local dev seed password — set SEED_DEV_PASSWORD in .env (see .env.example). */
-const DEV_PASSWORD = process.env.SEED_DEV_PASSWORD ?? '';
-if (!DEV_PASSWORD)
-  throw new Error(
-    'SEED_DEV_PASSWORD must be set in .env (see .env.example) — local dev seed password, never production.',
-  );
+import { DEV_PASSWORD } from './dev-credentials';
 
 /**
  * Cross-browser smoke: a small set of critical flows that must work in Chromium,

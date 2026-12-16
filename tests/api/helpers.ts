@@ -18,9 +18,9 @@ import { getRedis } from '@/lib/redis/client';
 import { devOutbox } from '@/lib/sms/sms';
 
 export const BASE = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
-import { getSeedDevPassword } from '@jobbank/db/seed/dev-data';
+import { getDevPassword } from '@jobbank/db/seed/dev-data';
 
-export { getSeedDevPassword };
+export { getDevPassword };
 /** Seeded phone sign-in account (Ahmed Applicant). */
 export const SEEDED_APPLICANT_PHONE = '3001234567';
 
@@ -168,7 +168,7 @@ async function signedInData(jar: Jar): Promise<SignInSuccess['data']> {
 /** Password sign-in, completing the required authenticator setup/challenge for seeded users. */
 export async function signIn(
   email: string,
-  password: string = getSeedDevPassword(),
+  password: string = getDevPassword(),
   jar: Jar = new Jar(),
 ): Promise<SignInSuccess> {
   await clearRateLimits(

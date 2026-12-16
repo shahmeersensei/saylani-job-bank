@@ -1,4 +1,4 @@
-import { getSeedDevPassword } from '@jobbank/db/seed/dev-data';
+import { getDevPassword } from '@jobbank/db/seed/dev-data';
 import * as OTPAuth from 'otpauth';
 import postgres from 'postgres';
 import { afterAll, expect } from 'vitest';
@@ -131,7 +131,7 @@ const routes = {
 };
 
 /** Signs in with email + password; completes the authenticator step when the account has one. */
-export async function signIn(email: string, password = getSeedDevPassword()): Promise<Jar> {
+export async function signIn(email: string, password = getDevPassword()): Promise<Jar> {
   const jar = new Jar();
   const res = await call(await routes.login(), '/api/v1/auth/login', {
     method: 'POST',
@@ -157,7 +157,7 @@ export async function signIn(email: string, password = getSeedDevPassword()): Pr
 export async function enrollTwoFactor(
   email: string,
   jar: Jar,
-  password = getSeedDevPassword(),
+  password = getDevPassword(),
 ): Promise<string[]> {
   // A never-enrolled admin holds no session — enrol with the setup token
   // login issued (H-02). A signed-in session enrols with the password alone.

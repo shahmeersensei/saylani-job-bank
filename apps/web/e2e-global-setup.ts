@@ -1,4 +1,5 @@
 import { config } from 'dotenv';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Redis from 'ioredis';
@@ -75,14 +76,19 @@ async function waitForServer(timeoutMs = 120_000): Promise<boolean> {
   return false;
 }
 
-function getSeedDevPassword(): string {
-  const password = process.env.SEED_DEV_PASSWORD;
-  if (!password || password.length < 10) {
-    throw new Error(
-      'SEED_DEV_PASSWORD must be set to at least 10 characters in .env (see .env.example) — local dev seed password, never production.',
-    );
+/** Dev staff password from the local, gitignored creds.txt at the repo root. */
+function getDevPassword(): string {
+  const text = readFileSync(path.resolve(here, '../../creds.txt'), 'utf8');
+  for (const line of text.split(/\r?\n/)) {
+    if (line.includes('staff.khi@jobbank.local')) {
+      const password = line.match(/\/\s*(\S+)/)?.[1];
+      if (password && password.length >= 10) return password;
+    }
   }
-  return password;
+  throw new Error(
+    'creds.txt: no staff.khi@jobbank.local password line found. Copy ' +
+      'creds.example.txt to creds.txt at the repo root (local dev only).',
+  );
 }
 
 async function warmRoutes(): Promise<void> {
@@ -113,7 +119,7 @@ async function warmRoutes(): Promise<void> {
     const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'staff.khi@jobbank.local', password: getSeedDevPassword() }),
+      body: JSON.stringify({ email: 'staff.khi@jobbank.local', password: getDevPassword() }),
     });
     const setCookie = response.headers.getSetCookie?.() ?? [];
     cookie = setCookie.map((entry) => entry.split(';')[0]).join('; ') || undefined;

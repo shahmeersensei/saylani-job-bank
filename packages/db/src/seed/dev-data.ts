@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Role } from '@jobbank/shared';
 import { hashPassword } from 'better-auth/crypto';
 import { eq } from 'drizzle-orm';
@@ -18,25 +21,90 @@ import type { SeedStep } from '../scripts/seed';
 
 /**
  * Local development data — NEVER seeded in production (see seed.ts).
- * These are throwaway test credentials for the local dev database only.
  *
- * The seed password has a single source of truth: the SEED_DEV_PASSWORD environment
- * variable (set it in .env — see .env.example — or in CI). It is deliberately read
- * lazily, at seed/sign-in time, not at import time: the seed script loads .env only
- * after importing this module, and test runners load it in their own setup files.
- * There is no hardcoded password anywhere in the repo: the previous value was
- * committed in this file, in test helpers and in git history, so treat it as
- * compromised — re-seed every dev/test database after rotating it.
+ * The dev accounts and their passwords come from `creds.txt` at the repo
+ * root: a local, gitignored file that is never committed. Copy
+ * `creds.example.txt` to `creds.txt`, choose a local password, then seed
+ * with `SEED_DEV_DATA=true` — the accounts below are created with the
+ * passwords from that file, so the credentials in `creds.txt` work locally
+ * with nothing else to configure. There is no seed-password environment
+ * variable and no hardcoded password in the repo.
+ *
+ * Expected line format (one account per line; a line may list two emails
+ * sharing one password, e.g. the two staff accounts):
+ *
+ *   Super Admin: superadmin@jobbank.local / <local-password>
+ *
+ * Lines without an email/password pair (notes, the applicant phone line)
+ * are ignored.
  */
-export function getSeedDevPassword(): string {
-  const password = process.env.SEED_DEV_PASSWORD;
-  if (!password || password.length < 10) {
+export function parseDevCredentials(text: string): Map<string, string> {
+  const credentials = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const emails = line.match(/[\w.+-]+@[\w.-]+/g);
+    const password = line.match(/\/\s*(\S+)/)?.[1];
+    if (!emails || !password) continue;
+    if (password.length < 10 || password.includes('<') || password.includes('>')) {
+      throw new Error(
+        'creds.txt: every dev password must be at least 10 characters and ' +
+          'not a placeholder. Copy creds.example.txt to creds.txt and choose ' +
+          'a local password (local dev only, never production).',
+      );
+    }
+    for (const email of emails) credentials.set(email.toLowerCase(), password);
+  }
+  if (credentials.size === 0) {
     throw new Error(
-      'SEED_DEV_PASSWORD must be set to at least 10 characters ' +
-        '(local dev seed only, never production). Add it to .env — see .env.example.',
+      'creds.txt: no "email / password" lines found. Copy creds.example.txt ' +
+        'to creds.txt at the repo root and choose a local password.',
     );
   }
-  return password;
+  return credentials;
+}
+
+let cachedCredentials: Map<string, string> | undefined;
+
+export function readDevCredentials(): Map<string, string> {
+  if (cachedCredentials) return cachedCredentials;
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = new Set<string>();
+  let dir = process.cwd();
+  for (let i = 0; i < 6; i++) {
+    candidates.add(path.join(dir, 'creds.txt'));
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  // packages/db/src/seed -> repo root
+  candidates.add(path.resolve(moduleDir, '../../../../creds.txt'));
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      cachedCredentials = parseDevCredentials(readFileSync(candidate, 'utf8'));
+      return cachedCredentials;
+    }
+  }
+  throw new Error(
+    'creds.txt not found at the repo root. Copy creds.example.txt to ' +
+      'creds.txt and choose a local password, then seed again ' +
+      '(local dev only, never production).',
+  );
+}
+
+/**
+ * Password for a seeded dev account, from the local creds.txt. Without an
+ * email, returns the shared dev password (used by tests that only need a
+ * valid password for a freshly invited account).
+ */
+export function getDevPassword(email?: string): string {
+  const credentials = readDevCredentials();
+  if (email) {
+    const password = credentials.get(email.toLowerCase());
+    if (password) return password;
+    const distinct = [...new Set(credentials.values())];
+    if (distinct.length === 1) return distinct[0]!;
+    throw new Error(`creds.txt: no password line for ${email}.`);
+  }
+  return credentials.values().next().value as string;
 }
 
 export const DEV_BRANCHES = [
@@ -123,7 +191,16 @@ export const DEV_USERS: DevUser[] = [
 export const devData: SeedStep = {
   name: 'dev branches & users',
   async run(db: Database) {
-    const passwordHash = await hashPassword(getSeedDevPassword());
+    const passwordHashes = new Map<string, string>();
+    const hashFor = async (email: string) => {
+      const password = getDevPassword(email);
+      let hash = passwordHashes.get(password);
+      if (!hash) {
+        hash = await hashPassword(password);
+        passwordHashes.set(password, hash);
+      }
+      return hash;
+    };
 
     await db.transaction(async (tx) => {
       const branchIds = new Map<string, string>();
@@ -161,6 +238,7 @@ export const devData: SeedStep = {
         await tx.delete(twoFactors).where(eq(twoFactors.userId, userId));
 
         if (user.password) {
+          const passwordHash = await hashFor(user.email);
           await tx
             .insert(accounts)
             .values({ userId, providerId: 'credential', accountId: userId, password: passwordHash })

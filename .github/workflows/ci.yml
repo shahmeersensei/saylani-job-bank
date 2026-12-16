@@ -86,11 +86,18 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Ephemeral test credentials, generated fresh per run and never committed.
-      # The integration/Jest suites seed the test DB with SEED_DEV_PASSWORD and
-      # sign in with it; nothing in the repo may contain a real value for it.
+      # The integration/Jest suites seed the test DB from the local creds.txt
+      # and sign in with it; nothing in the repo may contain a real value.
       - name: Generate ephemeral test credentials
         run: |
-          echo "SEED_DEV_PASSWORD=$(openssl rand -base64 24)" >> "$GITHUB_ENV"
+          DEV_PW="ci-$(openssl rand -hex 12)"
+          {
+            echo "Super Admin: superadmin@jobbank.local / $DEV_PW"
+            echo "Branch Admin (Karachi): branchadmin.khi@jobbank.local / $DEV_PW"
+            echo "Verifier (Karachi): verifier.khi@jobbank.local / $DEV_PW"
+            echo "Staff: staff.khi@jobbank.local or staff.lhr@jobbank.local / $DEV_PW"
+            echo "Employer: employer@jobbank.local / $DEV_PW"
+          } > creds.txt
           echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
 
       # Mirrors the pg-init-roles config in docker-compose.yml (service containers can't take it).

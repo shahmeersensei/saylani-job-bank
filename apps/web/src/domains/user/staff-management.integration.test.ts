@@ -1,5 +1,5 @@
 import { schema } from '@jobbank/db';
-import { getSeedDevPassword } from '@jobbank/db/seed/dev-data';
+import { getDevPassword } from '@jobbank/db/seed/dev-data';
 import { hashPassword } from 'better-auth/crypto';
 import { and, desc, eq, like } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -88,7 +88,7 @@ async function inviteAndActivate(
   const jar = new Jar();
   const accepted = await call(acceptInvite, '/api/v1/auth/invitations/accept', {
     method: 'POST',
-    body: { token, password: getSeedDevPassword() },
+    body: { token, password: getDevPassword() },
     jar,
   });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
@@ -127,7 +127,7 @@ describe('two-factor authentication', () => {
     const start = await call(enroll2fa, '/api/v1/account/2fa/enroll', {
       method: 'POST',
       jar,
-      body: { password: getSeedDevPassword(), setupToken: jar.setupToken },
+      body: { password: getDevPassword(), setupToken: jar.setupToken },
     });
     expect(start.status).toBe(200);
     expect(start.body.data.qrSvg).toMatch(/^<svg/);
@@ -147,7 +147,7 @@ describe('two-factor authentication', () => {
     const step1 = new Jar();
     const pw = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
       jar: step1,
     });
     expect(pw.body.data).toMatchObject({ kind: 'two_factor_required', methods: ['totp'] });
@@ -176,7 +176,7 @@ describe('two-factor authentication', () => {
       const j = new Jar();
       await call(login, '/api/v1/auth/login', {
         method: 'POST',
-        body: { email, password: getSeedDevPassword() },
+        body: { email, password: getDevPassword() },
         jar: j,
       });
       return call(verify2fa, '/api/v1/auth/2fa/verify', {
@@ -257,7 +257,7 @@ describe('two-factor authentication', () => {
       const token = tokenFrom(lastMailTo(email).text);
       const accepted = await call(acceptInvite, '/api/v1/auth/invitations/accept', {
         method: 'POST',
-        body: { token, password: getSeedDevPassword() },
+        body: { token, password: getDevPassword() },
       });
       expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
       expect(accepted.body.data.kind).toBe('two_factor_setup_required');
@@ -272,7 +272,7 @@ describe('two-factor authentication', () => {
     const refused = await call(disable2fa, '/api/v1/account/2fa/disable', {
       method: 'POST',
       jar: admin,
-      body: { password: getSeedDevPassword() },
+      body: { password: getDevPassword() },
     });
     expect(refused.status).toBe(403);
 
@@ -280,7 +280,7 @@ describe('two-factor authentication', () => {
     const refusedVerifier = await call(disable2fa, '/api/v1/account/2fa/disable', {
       method: 'POST',
       jar: verifier,
-      body: { password: getSeedDevPassword() },
+      body: { password: getDevPassword() },
     });
     expect(refusedVerifier.status).toBe(403);
   });
@@ -783,7 +783,7 @@ describe('managing staff accounts', () => {
     expect((await call(me, '/api/v1/auth/me', { jar: person.jar })).status).toBe(401);
     const blocked = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email: person.email, password: getSeedDevPassword() },
+      body: { email: person.email, password: getDevPassword() },
     });
     expect(blocked.body.error.details).toEqual({ reason: 'ACCOUNT_DISABLED' });
 
@@ -797,7 +797,7 @@ describe('managing staff accounts', () => {
       (
         await call(login, '/api/v1/auth/login', {
           method: 'POST',
-          body: { email: person.email, password: getSeedDevPassword() },
+          body: { email: person.email, password: getDevPassword() },
         })
       ).status,
     ).toBe(200);
@@ -846,13 +846,13 @@ describe('managing staff accounts', () => {
       method: 'POST',
       jar: sa,
       params: { id: person.id },
-      body: { reason: 'Lost phone', password: getSeedDevPassword() },
+      body: { reason: 'Lost phone', password: getDevPassword() },
     });
     expect(reset2fa.body.data.twoFactorEnabled).toBe(false);
     expect((await call(me, '/api/v1/auth/me', { jar: person.jar })).status).toBe(401);
     const relogin = await call(login, '/api/v1/auth/login', {
       method: 'POST',
-      body: { email: person.email, password: getSeedDevPassword() },
+      body: { email: person.email, password: getDevPassword() },
     });
     // Verifiers are 2FA-required now: after the reset there is no
     // authenticator left, so sign-in ends in enrolment, not a session.
@@ -887,7 +887,7 @@ describe('password reset', () => {
       (
         await call(login, '/x', {
           method: 'POST',
-          body: { email: person.email, password: getSeedDevPassword() },
+          body: { email: person.email, password: getDevPassword() },
         })
       ).status,
     ).toBe(401);
@@ -926,7 +926,7 @@ describe('password reset', () => {
       (
         await call(login, '/x', {
           method: 'POST',
-          body: { email, password: getSeedDevPassword() },
+          body: { email, password: getDevPassword() },
         })
       ).status,
     ).toBe(401);
@@ -956,14 +956,14 @@ describe('password reset', () => {
     ).toBe(400);
 
     // This file shares the seeded employer. Put the password back so later
-    // tests (and other files) can still sign in with SEED_DEV_PASSWORD.
+    // tests (and other files) can still sign in with the creds.txt password.
     const [employerUser] = await db
       .select({ id: schema.users.id })
       .from(schema.users)
       .where(eq(schema.users.email, email));
     await db
       .update(schema.accounts)
-      .set({ password: await hashPassword(getSeedDevPassword()) })
+      .set({ password: await hashPassword(getDevPassword()) })
       .where(eq(schema.accounts.userId, employerUser!.id));
   });
 });
@@ -987,7 +987,7 @@ describe('two-factor for Staff and Employer (extended 2026-11-15)', () => {
     const step1 = new Jar();
     const pw = await call(login, '/x', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
       jar: step1,
     });
     expect(pw.body.data).toMatchObject({
@@ -1006,7 +1006,7 @@ describe('two-factor for Staff and Employer (extended 2026-11-15)', () => {
     const refused = await call(disable2fa, '/api/v1/account/2fa/disable', {
       method: 'POST',
       jar: step1,
-      body: { password: getSeedDevPassword() },
+      body: { password: getDevPassword() },
     });
     expect(refused.status).toBe(403);
   });
@@ -1020,7 +1020,7 @@ describe('two-factor for Staff and Employer (extended 2026-11-15)', () => {
     const jar = new Jar();
     const challenge = await call(login, '/x', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
       jar,
     });
     expect(challenge.body.data).toMatchObject({
@@ -1055,7 +1055,7 @@ describe('two-factor for Staff and Employer (extended 2026-11-15)', () => {
     // at every sign-in.
     const again = await call(login, '/x', {
       method: 'POST',
-      body: { email, password: getSeedDevPassword() },
+      body: { email, password: getDevPassword() },
       jar,
     });
     expect(again.body.data.kind).toBe('two_factor_required');
@@ -1074,7 +1074,7 @@ describe('two-factor for Staff and Employer (extended 2026-11-15)', () => {
     const refused = await call(disable2fa, '/api/v1/account/2fa/disable', {
       method: 'POST',
       jar,
-      body: { password: getSeedDevPassword() },
+      body: { password: getDevPassword() },
     });
     expect(refused.status).toBe(403);
   });
@@ -1091,7 +1091,7 @@ describe('two-factor for Staff and Employer (extended 2026-11-15)', () => {
     expect(code).toMatch(/^\d{6}$/);
     const done = await call(signupComplete, '/x', {
       method: 'POST',
-      body: { email, code, fullName: 'Two Factor Owner', password: getSeedDevPassword() },
+      body: { email, code, fullName: 'Two Factor Owner', password: getDevPassword() },
     });
     expect(done.status).toBe(200);
     expect(done.body.data.kind).toBe('two_factor_setup_required');
@@ -1132,7 +1132,7 @@ describe('Super Admin creation — strict policy', () => {
     const jar = new Jar();
     const accepted = await call(acceptInvite, '/api/v1/auth/invitations/accept', {
       method: 'POST',
-      body: { token, password: getSeedDevPassword() },
+      body: { token, password: getDevPassword() },
       jar,
     });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
