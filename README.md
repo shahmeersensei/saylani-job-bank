@@ -7,13 +7,13 @@ This is a multi-branch Job Bank and employment matchmaking platform. It is a res
 
 ## Stack
 
-| Layer         | Choice                                                                  |
-| ------------- | ----------------------------------------------------------------------- |
-| App           | Next.js 15 (App Router), React 19, TypeScript (strict), Tailwind CSS v4 |
-| Data          | PostgreSQL 16 + PostGIS 3.4, Drizzle ORM                                |
-| Storage       | S3-compatible: SeaweedFS locally, Cloudflare R2 / AWS S3 in production  |
-| Cache / queue | Redis (optional until Phase 4)                                          |
-| Tooling       | pnpm workspaces, Turborepo, Vitest, ESLint, Prettier, Husky, commitlint |
+| Layer         | Choice                                                                   |
+| ------------- | ------------------------------------------------------------------------ |
+| App           | Next.js 15 (App Router), React 19, TypeScript (strict), TailwiFnd CSS v4 |
+| Data          | PostgreSQL 16 + PostGIS 3.4, Drizzle ORM                                 |
+| Storage       | S3-compatible: SeaweedFS locally, Cloudflare R2 / AWS S3 in production   |
+| Cache / queue | Redis (optional until Phase 4)                                           |
+| Tooling       | pnpm workspaces, Turborepo, Vitest, ESLint, Prettier, Husky, commitlint  |
 
 ## Repository layout
 
@@ -221,6 +221,13 @@ decision to revisit — not a code change to make blind.
 ## Troubleshooting
 
 **Docker containers stay in "Created" or "Starting" on macOS.** Docker Desktop may be waiting on a macOS privacy prompt for folder access. The compose file avoids bind mounts for this reason. If it still happens, run `docker desktop restart`. Also check that Docker Desktop has access under System Settings → Privacy & Security → Files and Folders.
+
+## Contributors
+
+- Muhammad Bakhtawar ([@mbakhtawar2007](https://github.com/mbakhtawar2007))
+- Muhammad Rafeh ([@MuhammadRafeh819](https://github.com/MuhammadRafeh819))
+- Muiz Ahmed ([@mmuizahmed](https://github.com/mmuizahmed))
+- Sadiq-313 ([@sadiq-313](https://github.com/sadiq-313))
 
 ## Commit conventions
 
